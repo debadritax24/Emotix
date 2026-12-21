@@ -1,0 +1,194 @@
+"""Unified emotion prediction interface supporting CNN inference and demo fallback."""
+
+from __future__ import annotations
+
+import os
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+from PIL import Image
+
+from emotix.config import EMOTION_EMOJIS, EMOTION_LABELS, ModelConfig
+from emotix.preprocessing import FacePreprocessor, FaceRegion
+
+
+@dataclass
+class EmotionPrediction:
+    """Structured output for a single detected face or uploaded image."""
+
+    emotion: str
+    confidence: float
+    emoji: str
+    probabilities: dict[str, float]
+    face: FaceRegion | None
+    mode: str
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "emotion": self.emotion,
+            "confidence": round(self.confidence, 4),
+            "emoji": self.emoji,
+            "probabilities": {k: round(v, 4) for k, v in self.probabilities.items()},
+            "face": self.face.to_dict() if self.face else None,
+            "mode": self.mode,
+        }
+
+
+class EmotionPredictor:
+    """Loads the trained Emotix CNN or falls back to a deterministic demo heuristic."""
+
+    def __init__(
+        self,
+        model_path: Path | str | None = None,
+        config: ModelConfig | None = None,
+        demo_fallback: bool | None = None,
+    ) -> None:
+        self.config = config or ModelConfig()
+        self.model_path = Path(model_path) if model_path else self.config.default_model_path
+        if demo_fallback is None:
+            demo_fallback = os.getenv("EMOTIX_DEMO_FALLBACK", "true").lower() == "true"
+        self.demo_fallback = demo_fallback
+        self.preprocessor = FacePreprocessor(self.config)
+        self._model: Any = None
+        self._load_model()
+
+    @property
+    def is_cnn_loaded(self) -> bool:
+        return self._model is not None
+
+    def _load_model(self) -> None:
+        if not self.model_path.exists():
+            if not self.demo_fallback:
+                raise FileNotFoundError(
+                    f"Trained model not found at {self.model_path}. "
+                    "Train a model first or enable EMOTIX_DEMO_FALLBACK=true."
+                )
+            return
+
+        try:
+            import tensorflow as tf
+
+            self._model = tf.keras.models.load_model(self.model_path)
+        except Exception:
+            if not self.demo_fallback:
+                raise
+            self._model = None
+
+    def predict_frame_bgr(self, frame_bgr: Any) -> list[EmotionPrediction]:
+        """Detect faces in an OpenCV BGR frame and predict emotions for each face."""
+        faces = self.preprocessor.detect_faces_bgr(frame_bgr)
+        if not faces:
+            return []
+
+        results: list[EmotionPrediction] = []
+        for region in faces:
+            if self.is_cnn_loaded:
+                tensor = self.preprocessor.prepare_face_array(frame_bgr, region)
+                raw_probs = self._model.predict(tensor, verbose=0)[0]
+                probs = {
+                    label: float(raw_probs[idx])
+                    for idx, label in enumerate(EMOTION_LABELS)
+                }
+                mode = "cnn-inference"
+            else:
+                cv2 = self.preprocessor._cv2
+                roi_bgr = frame_bgr[
+                    region.y : region.y + region.height,
+                    region.x : region.x + region.width,
+                ]
+                rgb = cv2.cvtColor(roi_bgr, cv2.COLOR_BGR2RGB)
+                pil_img = Image.fromarray(rgb)
+                probs = self._heuristic_probabilities(pil_img)
+                mode = "demo-heuristic"
+
+            results.append(self._build_prediction(probs, region, mode))
+        return results
+
+    def predict_image_bytes(self, image_bytes: bytes) -> EmotionPrediction:
+        """Predict emotion from an uploaded image (PNG/JPEG/WebP bytes)."""
+        pil_image = self.preprocessor.load_pil_from_bytes(image_bytes)
+
+        if self.preprocessor.has_opencv:
+            import numpy as np
+
+            cv2 = self.preprocessor._cv2
+            rgb = np.array(pil_image)
+            bgr = cv2.cvtColor(rgb, cv2.COLOR_RGB2BGR)
+            frame_preds = self.predict_frame_bgr(bgr)
+            if frame_preds:
+                # Return the largest detected face
+                return max(
+                    frame_preds,
+                    key=lambda p: (p.face.width * p.face.height) if p.face else 0,
+                )
+
+        if self.is_cnn_loaded:
+            import numpy as np
+
+            gray_48 = self.preprocessor.pil_to_grayscale_48x48(pil_image)
+            arr = np.asarray(gray_48, dtype="float32") / 255.0
+            tensor = np.expand_dims(np.expand_dims(arr, axis=-1), axis=0)
+            raw_probs = self._model.predict(tensor, verbose=0)[0]
+            probs = {
+                label: float(raw_probs[idx])
+                for idx, label in enumerate(EMOTION_LABELS)
+            }
+            mode = "cnn-inference"
+        else:
+            probs = self._heuristic_probabilities(pil_image)
+            mode = "demo-heuristic"
+
+        w, h = pil_image.size
+        return self._build_prediction(probs, FaceRegion(0, 0, w, h), mode)
+
+    def _build_prediction(
+        self,
+        probs: dict[str, float],
+        region: FaceRegion | None,
+        mode: str,
+    ) -> EmotionPrediction:
+        dominant = max(probs, key=lambda k: probs[k])
+        return EmotionPrediction(
+            emotion=dominant,
+            confidence=probs[dominant],
+            emoji=EMOTION_EMOJIS.get(dominant, "🙂"),
+            probabilities=probs,
+            face=region,
+            mode=mode,
+        )
+
+    def _heuristic_probabilities(self, image: Image.Image) -> dict[str, float]:
+        """Lightweight deterministic fallback when CNN weights are not yet trained.
+
+        Uses global brightness, contrast, and upper-vs-lower facial luminance ratios
+        on a 48x48 grayscale crop so the UI and API remain testable without GPU/weights.
+        """
+        gray = self.preprocessor.pil_to_grayscale_48x48(image)
+        pixels = list(
+            gray.get_flattened_data()
+            if hasattr(gray, "get_flattened_data")
+            else gray.getdata()
+        )
+        n = len(pixels) or 1
+        mean_val = sum(pixels) / n
+        variance = sum((p - mean_val) ** 2 for p in pixels) / n
+        std_val = variance**0.5
+
+        mid = n // 2
+        upper_mean = sum(pixels[:mid]) / max(mid, 1)
+        lower_mean = sum(pixels[mid:]) / max(n - mid, 1)
+        smile_contrast = (lower_mean - upper_mean) / 255.0
+
+        # Score each emotion smoothly from simple normalized visual cues
+        raw_scores = {
+            "Happy": max(0.05, 0.35 + smile_contrast * 1.4 + (mean_val / 255.0) * 0.25),
+            "Neutral": max(0.05, 0.38 - abs(smile_contrast) * 0.6),
+            "Sad": max(0.05, 0.28 - smile_contrast * 1.1 + (1.0 - mean_val / 255.0) * 0.2),
+            "Surprise": max(0.05, 0.15 + (std_val / 128.0) * 0.35),
+            "Angry": max(0.05, 0.14 + (std_val / 128.0) * 0.2 - smile_contrast * 0.4),
+            "Fear": max(0.05, 0.12 + (std_val / 128.0) * 0.18),
+            "Disgust": max(0.05, 0.08 + abs(smile_contrast) * 0.15),
+        }
+        total = sum(raw_scores.values())
+        return {label: raw_scores[label] / total for label in EMOTION_LABELS}

@@ -1,0 +1,96 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Emotix — CNN Facial Emotion &amp; Mood AI</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <span class="logo">Emotix</span>
+      <span class="tagline">CNN Facial Expression &amp; Mood Intelligence</span>
+    </div>
+    <div class="status-pill {{ 'online' if cnn_loaded else 'demo' }}">
+      {{ 'CNN Model Loaded' if cnn_loaded else 'Demo Heuristic Mode (Train CNN for full accuracy)' }}
+    </div>
+  </header>
+
+  <main class="grid">
+    <section class="card capture-card">
+      <div class="card-header">
+        <h2>Camera &amp; Image Input</h2>
+        <div class="tabs">
+          <button id="tab-camera" class="tab active" type="button">Live Camera</button>
+          <button id="tab-upload" class="tab" type="button">Upload Image</button>
+        </div>
+      </div>
+
+      <div id="panel-camera" class="panel">
+        <div class="media-box">
+          <video id="webcam" autoplay playsinline muted></video>
+          <canvas id="snapshot-canvas" hidden></canvas>
+        </div>
+        <div class="controls">
+          <button id="btn-start-cam" class="btn primary" type="button">Start Camera</button>
+          <button id="btn-stop-cam" class="btn" type="button" disabled>Stop</button>
+          <button id="btn-snap" class="btn" type="button" disabled>Analyze Frame</button>
+        </div>
+      </div>
+
+      <div id="panel-upload" class="panel hidden">
+        <label class="dropzone" for="file-input">
+          <input id="file-input" type="file" accept="image/*" hidden />
+          <span>Click to select a facial image (JPG, PNG, WebP)</span>
+        </label>
+        <img id="preview-img" class="preview hidden" alt="Uploaded preview" />
+      </div>
+    </section>
+
+    <section class="card results-card">
+      <div class="card-header">
+        <h2>Emotion Prediction</h2>
+        <button id="btn-reset" class="btn small" type="button">Reset Session</button>
+      </div>
+
+      <div class="hero-prediction">
+        <div id="pred-emoji" class="emoji">🙂</div>
+        <div>
+          <div id="pred-emotion" class="emotion-name">Waiting for input...</div>
+          <div id="pred-meta" class="meta">Confidence: -- | Mode: --</div>
+        </div>
+      </div>
+
+      <div id="prob-bars" class="prob-bars">
+        {% for label in emotions %}
+        <div class="bar-row" data-label="{{ label }}">
+          <span class="bar-label">{{ label }}</span>
+          <div class="bar-track"><div class="bar-fill" style="width: 0%"></div></div>
+          <span class="bar-pct">0%</span>
+        </div>
+        {% endfor %}
+      </div>
+    </section>
+
+    <section class="card music-card">
+      <h2>Mood-Based Music Engine</h2>
+      <p id="music-vibe" class="muted">Scan a face to receive mood-matched music.</p>
+      <ul id="track-list" class="track-list"></ul>
+    </section>
+
+    <section class="card wellness-card">
+      <h2>Wellness &amp; Distress Monitor</h2>
+      <p id="wellness-summary" class="muted">Window samples: 0 | Distress ratio: 0%</p>
+      <div id="wellness-alert" class="alert hidden">
+        <strong id="alert-title">Supportive Wellness Check-In</strong>
+        <p id="alert-message"></p>
+        <p id="alert-breathing" class="breathing"></p>
+        <ul id="alert-helplines" class="helplines"></ul>
+      </div>
+    </section>
+  </main>
+
+  <script src="{{ url_for('static', filename='app.js') }}"></script>
+</body>
+</html>

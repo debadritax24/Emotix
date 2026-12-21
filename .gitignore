@@ -1,0 +1,37 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.Python
+build/
+dist/
+venv/
+.venv/
+env/
+
+# Environment & Secrets
+.env
+.env.local
+
+# Datasets & Model Weights (large binaries)
+data/raw/
+data/processed/
+*.csv
+*.zip
+models/*.h5
+models/*.keras
+models/*.onnx
+!models/.gitkeep
+!data/.gitkeep
+
+# Logs & Artifacts
+logs/
+outputs/
+*.log
+
+# IDE & OS
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db

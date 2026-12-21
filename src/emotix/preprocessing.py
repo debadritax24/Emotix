@@ -38,11 +38,12 @@ class FacePreprocessor:
             import cv2  # type: ignore
 
             self._cv2 = cv2
-            cascade_path = cv2.data.haarcascades + "haarcascade_frontalface_default.xml"
-            cascade = cv2.CascadeClassifier(cascade_path)
-            if not cascade.empty():
-                self._cascade = cascade
-        except ImportError:
+            if hasattr(cv2, "CascadeClassifier") and hasattr(cv2, "data"):
+                cascade_path = cv2.data.haarcascades + "haarcascade_frontalface_default.xml"
+                cascade = cv2.CascadeClassifier(cascade_path)
+                if not cascade.empty():
+                    self._cascade = cascade
+        except Exception:
             self._cv2 = None
             self._cascade = None
 

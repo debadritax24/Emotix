@@ -3,65 +3,199 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Emotix — CNN Facial Emotion &amp; Mood AI</title>
-  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}" />
+  <title>Emotix — Emotion Detection Made Smarter</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@600;700;800&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="{{ url_for('static', filename='style.css', v='2') }}" />
 </head>
 <body>
-  <header class="topbar">
-    <div class="brand">
-      <span class="logo">Emotix</span>
-      <span class="tagline">CNN Facial Expression &amp; Mood Intelligence</span>
-    </div>
-    <div class="status-pill {{ 'online' if cnn_loaded else 'demo' }}">
-      {{ 'CNN Model Loaded' if cnn_loaded else 'Demo Heuristic Mode (Train CNN for full accuracy)' }}
+  <div class="ambient-glow" aria-hidden="true"></div>
+
+  <!-- Top Navigation -->
+  <header class="navbar">
+    <a href="#scanner" class="brand">
+      <span class="brand-mark" aria-hidden="true">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+          <path d="M4 8V5a1 1 0 0 1 1-1h3M16 4h3a1 1 0 0 1 1 1v3M20 16v3a1 1 0 0 1-1 1h-3M8 20H5a1 1 0 0 1-1-1v-3"/>
+          <circle cx="9.5" cy="10" r="1" fill="currentColor" stroke="none"/>
+          <circle cx="14.5" cy="10" r="1" fill="currentColor" stroke="none"/>
+          <path d="M9.5 14.5c.8.8 4.2.8 5 0"/>
+        </svg>
+      </span>
+      <span class="brand-name">Emotix</span>
+    </a>
+
+    <nav class="nav-pill" aria-label="Primary">
+      <a href="#scanner" class="nav-link active">Scanner</a>
+      <a href="#music-section" class="nav-link">Music Engine</a>
+      <a href="#wellness-section" class="nav-link">Wellness</a>
+      <span class="nav-divider"></span>
+      <span class="model-badge {{ 'is-cnn' if cnn_loaded else 'is-demo' }}">
+        <span class="dot"></span>
+        {{ 'CNN Active' if cnn_loaded else 'Demo Mode' }}
+      </span>
+    </nav>
+
+    <div class="nav-actions">
+      <label for="file-input" class="cta-pill-outline">
+        <span>Upload Photo</span>
+        <span class="cta-circle" aria-hidden="true">↗</span>
+      </label>
+      <input id="file-input" type="file" accept="image/*" hidden />
     </div>
   </header>
 
-  <main class="grid">
-    <section class="card capture-card">
-      <div class="card-header">
-        <h2>Camera &amp; Image Input</h2>
-        <div class="tabs">
-          <button id="tab-camera" class="tab active" type="button">Live Camera</button>
-          <button id="tab-upload" class="tab" type="button">Upload Image</button>
-        </div>
+  <!-- Hero + Live Scanner Workspace -->
+  <main id="scanner" class="hero-stage">
+    <!-- Left Editorial Column -->
+    <section class="hero-copy">
+      <p class="eyebrow">AI POWERED</p>
+      <h1 class="headline">Emotion<br />Detection<br />Made Smarter</h1>
+      <p class="subcopy">
+        Our CNN-driven facial expression engine extracts subtle physiological cues in real time—powering mood-matched music and proactive mental-health check-ins.
+      </p>
+
+      <div class="cta-row">
+        <button id="btn-start-cam" class="btn-white-pill" type="button">
+          <span>Try Live Scan</span>
+          <span aria-hidden="true">→</span>
+        </button>
+        <button id="btn-stop-cam" class="btn-ghost-circle hidden" type="button" title="Stop Camera">
+          <span class="play-ring" aria-hidden="true">■</span>
+          <span>Stop Camera</span>
+        </button>
+        <button id="btn-snap" class="btn-ghost-circle" type="button">
+          <span class="play-ring" aria-hidden="true">▶</span>
+          <span id="btn-snap-label">Analyze Frame</span>
+        </button>
       </div>
 
-      <div id="panel-camera" class="panel">
-        <div class="media-box">
-          <video id="webcam" autoplay playsinline muted></video>
-          <canvas id="snapshot-canvas" hidden></canvas>
-        </div>
-        <div class="controls">
-          <button id="btn-start-cam" class="btn primary" type="button">Start Camera</button>
-          <button id="btn-stop-cam" class="btn" type="button" disabled>Stop</button>
-          <button id="btn-snap" class="btn" type="button" disabled>Analyze Frame</button>
-        </div>
-      </div>
+      <p id="error-banner" class="error-banner hidden" role="alert"></p>
 
-      <div id="panel-upload" class="panel hidden">
-        <label class="dropzone" for="file-input">
-          <input id="file-input" type="file" accept="image/*" hidden />
-          <span>Click to select a facial image (JPG, PNG, WebP)</span>
-        </label>
-        <img id="preview-img" class="preview hidden" alt="Uploaded preview" />
+      <div class="metrics-strip">
+        <div class="metric">
+          <div class="metric-val">7 Classes</div>
+          <div class="metric-lbl">FER-2013 Taxonomy</div>
+        </div>
+        <div class="metric">
+          <div class="metric-val">&lt; 1s</div>
+          <div class="metric-lbl">Avg. Inference Time</div>
+        </div>
+        <div class="metric">
+          <div class="metric-val">28K+</div>
+          <div class="metric-lbl">Training Samples</div>
+        </div>
       </div>
     </section>
 
-    <section class="card results-card">
-      <div class="card-header">
-        <h2>Emotion Prediction</h2>
-        <button id="btn-reset" class="btn small" type="button">Reset Session</button>
+    <!-- Center Focal Viewport with Corner Brackets & Mesh -->
+    <section class="scanner-viewport">
+      <div id="reticle-frame" class="reticle-frame">
+        <span class="corner tl" aria-hidden="true"></span>
+        <span class="corner tr" aria-hidden="true"></span>
+        <span class="corner bl" aria-hidden="true"></span>
+        <span class="corner br" aria-hidden="true"></span>
+
+        <video id="webcam" autoplay playsinline muted></video>
+        <img id="preview-img" class="hidden" alt="Uploaded face preview" />
+        <canvas id="snapshot-canvas" hidden></canvas>
+
+        <!-- Idle placeholder before camera or upload -->
+        <div id="idle-overlay" class="idle-overlay">
+          <svg class="mesh-svg" viewBox="0 0 240 280" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+            <g stroke="rgba(255,255,255,0.28)" stroke-width="0.9">
+              <polygon points="120,42 74,78 64,142 84,206 120,236 156,206 176,142 166,78"/>
+              <polyline points="74,78 120,96 166,78"/>
+              <polyline points="64,142 120,136 176,142"/>
+              <polyline points="84,206 120,186 156,206"/>
+              <line x1="120" y1="42" x2="120" y2="236"/>
+              <line x1="74" y1="78" x2="84" y2="206"/>
+              <line x1="166" y1="78" x2="156" y2="206"/>
+              <line x1="64" y1="142" x2="120" y2="96"/>
+              <line x1="176" y1="142" x2="120" y2="96"/>
+            </g>
+            <g fill="rgba(255,255,255,0.75)">
+              <circle cx="120" cy="42" r="2.2"/><circle cx="74" cy="78" r="2.2"/><circle cx="166" cy="78" r="2.2"/>
+              <circle cx="120" cy="96" r="2.2"/><circle cx="64" cy="142" r="2.2"/><circle cx="120" cy="136" r="2.2"/>
+              <circle cx="176" cy="142" r="2.2"/><circle cx="84" cy="206" r="2.2"/><circle cx="120" cy="186" r="2.2"/>
+              <circle cx="156" cy="206" r="2.2"/><circle cx="120" cy="236" r="2.2"/>
+            </g>
+          </svg>
+          <p class="idle-text">Start live camera or upload a photo to scan</p>
+        </div>
+
+        <!-- Live face bounding-box overlay -->
+        <div id="face-box" class="face-box hidden"></div>
+      </div>
+    </section>
+
+    <!-- Right Floating Telemetry Card -->
+    <aside class="telemetry-card">
+      <div class="telemetry-status">
+        <span id="status-dot" class="status-dot"></span>
+        <span id="status-text">Ready to Scan</span>
       </div>
 
-      <div class="hero-prediction">
-        <div id="pred-emoji" class="emoji">🙂</div>
+      <div id="pred-confidence" class="telemetry-score">--%</div>
+      <div class="telemetry-caption">Confidence</div>
+
+      <div class="subject-row">
+        <div id="pred-emoji" class="subject-avatar">🙂</div>
         <div>
-          <div id="pred-emotion" class="emotion-name">Waiting for input...</div>
-          <div id="pred-meta" class="meta">Confidence: -- | Mode: --</div>
+          <div id="pred-emotion" class="subject-emotion">Awaiting Input</div>
+          <div id="pred-mode" class="subject-meta">Mode: --</div>
         </div>
       </div>
 
+      <div class="checklist">
+        <div class="check-item" id="step-face">
+          <span class="check-icon">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 8V5a1 1 0 0 1 1-1h3M16 4h3a1 1 0 0 1 1 1v3M20 16v3a1 1 0 0 1-1 1h-3M8 20H5a1 1 0 0 1-1-1v-3"/><circle cx="12" cy="12" r="3"/></svg>
+          </span>
+          <div class="check-copy">
+            <div class="check-title">Face Detection</div>
+            <div class="check-sub" id="step-face-sub">Standby</div>
+          </div>
+          <span class="check-tick">✓</span>
+        </div>
+
+        <div class="check-item" id="step-cnn">
+          <span class="check-icon">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 2L4 6v6c0 5.2 3.4 9.9 8 11 4.6-1.1 8-5.8 8-11V6l-8-4z"/></svg>
+          </span>
+          <div class="check-copy">
+            <div class="check-title">CNN Feature Extraction</div>
+            <div class="check-sub" id="step-cnn-sub">Standby</div>
+          </div>
+          <span class="check-tick">✓</span>
+        </div>
+
+        <div class="check-item" id="step-sync">
+          <span class="check-icon">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/></svg>
+          </span>
+          <div class="check-copy">
+            <div class="check-title">Mood &amp; Wellness Sync</div>
+            <div class="check-sub" id="step-sync-sub">Standby</div>
+          </div>
+          <span class="check-tick">✓</span>
+        </div>
+      </div>
+
+      <div class="telemetry-footer">
+        <button id="btn-reset" class="btn-subtle" type="button">Reset Session</button>
+      </div>
+    </aside>
+  </main>
+
+  <!-- Lower Telemetry Strip: Probabilities, Music Engine, Wellness Monitor -->
+  <section class="lower-grid">
+    <div class="glass-panel">
+      <div class="panel-head">
+        <h2>Expression Distribution</h2>
+        <span class="panel-tag">7-Class Softmax</span>
+      </div>
       <div id="prob-bars" class="prob-bars">
         {% for label in emotions %}
         <div class="bar-row" data-label="{{ label }}">
@@ -71,26 +205,58 @@
         </div>
         {% endfor %}
       </div>
-    </section>
+    </div>
 
-    <section class="card music-card">
-      <h2>Mood-Based Music Engine</h2>
-      <p id="music-vibe" class="muted">Scan a face to receive mood-matched music.</p>
-      <ul id="track-list" class="track-list"></ul>
-    </section>
-
-    <section class="card wellness-card">
-      <h2>Wellness &amp; Distress Monitor</h2>
-      <p id="wellness-summary" class="muted">Window samples: 0 | Distress ratio: 0%</p>
-      <div id="wellness-alert" class="alert hidden">
-        <strong id="alert-title">Supportive Wellness Check-In</strong>
-        <p id="alert-message"></p>
-        <p id="alert-breathing" class="breathing"></p>
-        <ul id="alert-helplines" class="helplines"></ul>
+    <div id="music-section" class="glass-panel">
+      <div class="panel-head">
+        <h2>Mood-Based Music</h2>
+        <span id="music-genre" class="panel-tag">{{ default_music.genre }}</span>
       </div>
-    </section>
-  </main>
+      <div class="music-controls-row">
+        <p id="music-vibe" class="panel-sub" style="margin:0">{{ default_music.vibe }}</p>
+        <button id="btn-audio-toggle" class="btn-subtle" type="button">▶ Play Mood Synth</button>
+      </div>
+      <ul id="track-list" class="track-list">
+        {% for t in default_music.tracks %}
+        <li>
+          <span><strong>{{ t.title }}</strong> — {{ t.artist }}</span>
+          <span class="track-actions">
+            <span class="bpm-tag">{{ t.bpm }} BPM</span>
+            <a class="track-link" href="https://music.youtube.com/search?q={{ (t.title ~ ' ' ~ t.artist)|urlencode }}" target="_blank" rel="noopener noreferrer">Play ↗</a>
+          </span>
+        </li>
+        {% endfor %}
+      </ul>
+    </div>
 
-  <script src="{{ url_for('static', filename='app.js') }}"></script>
+    <div id="wellness-section" class="glass-panel">
+      <div class="panel-head">
+        <h2>Wellness Monitor</h2>
+        <span id="wellness-badge" class="panel-tag">Balanced</span>
+      </div>
+      <p id="wellness-summary" class="panel-sub">Window samples: 0/10 · Distress ratio: 0%</p>
+      <div class="distress-meter" aria-label="Distress ratio meter">
+        <div id="distress-fill" class="distress-fill" style="width: 0%"></div>
+      </div>
+      <div id="recent-chips" class="recent-chips"></div>
+
+      <div class="wellness-actions">
+        <button id="btn-toggle-support" class="btn-subtle" type="button">View Support Resources</button>
+      </div>
+
+      <div id="wellness-alert" class="wellness-alert hidden">
+        <div id="alert-title" class="alert-title">{{ support_resources.title }}</div>
+        <p id="alert-message" class="alert-msg">{{ support_resources.message }}</p>
+        <p id="alert-breathing" class="alert-breathing">{{ support_resources.breathing_prompt }}</p>
+        <ul id="alert-helplines" class="helplines">
+          {% for h in support_resources.helplines %}
+          <li>{{ h.region }}: {{ h.contact }}</li>
+          {% endfor %}
+        </ul>
+      </div>
+    </div>
+  </section>
+
+  <script src="{{ url_for('static', filename='app.js', v='2') }}"></script>
 </body>
 </html>

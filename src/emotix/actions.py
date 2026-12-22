@@ -118,7 +118,11 @@ class MoodSessionTracker:
             "recommended_music": playlist,
             "wellness_monitor": {
                 "window_samples": window_len,
+                "window_capacity": self.config.distress_window_size,
+                "distress_count": distress_count,
                 "distress_ratio": round(distress_ratio, 3),
+                "threshold": self.config.distress_ratio_threshold,
+                "recent_emotions": list(self._history),
                 "alert_triggered": alert_triggered,
                 "support": WELLNESS_SUPPORT_RESOURCES if alert_triggered else None,
             },

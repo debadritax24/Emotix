@@ -15,11 +15,12 @@ if str(SRC_DIR) not in sys.path:
 from flask import Flask, jsonify, render_template, request
 from flask_cors import CORS
 
-from emotix.actions import MoodSessionTracker
+from emotix.actions import MOOD_PLAYLISTS, MoodSessionTracker, WELLNESS_SUPPORT_RESOURCES
 from emotix.config import EMOTION_LABELS
 from emotix.predictor import EmotionPredictor
 
 app = Flask(__name__)
+app.config["SEND_FILE_MAX_AGE_DEFAULT"] = 0
 CORS(app)
 
 predictor = EmotionPredictor()
@@ -33,6 +34,8 @@ def index():
         "index.html",
         emotions=list(EMOTION_LABELS),
         cnn_loaded=predictor.is_cnn_loaded,
+        default_music=MOOD_PLAYLISTS["Neutral"],
+        support_resources=WELLNESS_SUPPORT_RESOURCES,
     )
 
 

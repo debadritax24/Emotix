@@ -66,4 +66,4 @@ class ActionConfig:
 
     distress_window_size: int = int(os.getenv("EMOTIX_DISTRESS_WINDOW", "10"))
     distress_ratio_threshold: float = float(os.getenv("EMOTIX_DISTRESS_RATIO", "0.7"))
-    min_confidence_for_action: float = 0.35
+    min_confidence_for_action: float = 0.20

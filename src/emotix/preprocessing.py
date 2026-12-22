@@ -70,13 +70,12 @@ class FacePreprocessor:
         ]
 
     def prepare_face_array(self, frame_bgr: Any, region: FaceRegion) -> Any:
-        """Crop, equalize, resize, and normalize a face ROI for CNN inference."""
+        """Crop, resize, and normalize a face ROI for CNN inference."""
         import numpy as np
 
         cv2 = self._cv2
         gray = cv2.cvtColor(frame_bgr, cv2.COLOR_BGR2GRAY)
         roi = gray[region.y : region.y + region.height, region.x : region.x + region.width]
-        roi = cv2.equalizeHist(roi)
         resized = cv2.resize(roi, self.config.image_size, interpolation=cv2.INTER_AREA)
         normalized = resized.astype("float32") / 255.0
         return np.expand_dims(np.expand_dims(normalized, axis=-1), axis=0)
@@ -87,7 +86,6 @@ class FacePreprocessor:
         return ImageOps.exif_transpose(image).convert("RGB")
 
     def pil_to_grayscale_48x48(self, image: Image.Image) -> Image.Image:
-        """Convert a PIL image to an equalized 48x48 grayscale image."""
+        """Convert a PIL image to a 48x48 grayscale image."""
         gray = ImageOps.grayscale(image)
-        gray = ImageOps.equalize(gray)
         return gray.resize(self.config.image_size, Image.Resampling.BILINEAR)

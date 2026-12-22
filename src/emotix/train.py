@@ -107,7 +107,7 @@ def train_model(
 def main() -> None:
     parser = argparse.ArgumentParser(description="Train the Emotix facial emotion CNN.")
     parser.add_argument("--train-dir", type=Path, default=DATA_DIR / "raw" / "train")
-    parser.add_argument("--val-dir", type=Path, default=DATA_DIR / "raw" / "test")
+    parser.add_argument("--val-dir", type=Path, default=DATA_DIR / "raw" / "val")
     parser.add_argument("--output", type=Path, default=MODELS_DIR / "emotix_cnn.keras")
     parser.add_argument("--epochs", type=int, default=50)
     parser.add_argument("--batch-size", type=int, default=64)

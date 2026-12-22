@@ -15,9 +15,9 @@ EMOTION_LABELS: tuple[str, ...] = (
     "Disgust",
     "Fear",
     "Happy",
+    "Neutral",
     "Sad",
     "Surprise",
-    "Neutral",
 )
 
 EMOTION_COLORS_BGR: dict[str, tuple[int, int, int]] = {

@@ -51,10 +51,13 @@ Emotix/
 ├── CONTRIBUTING.md               # Hackathon contributor workflow
 ├── LICENSE                       # MIT License
 ├── .env.example                  # Environment variable template
+├── notebooks/
+│   └── fer-2023.ipynb            # Kaggle FER-2013 training & evaluation notebook
 ├── docs/
 │   ├── ARCHITECTURE.md           # Deep dive into CNN & pipeline design
 │   ├── DATASET_AND_TRAINING.md   # FER-2013 setup & training guide
-│   └── PITCH.md                  # Hackathon pitch & live demo script
+│   ├── PITCH.md                  # Hackathon pitch & live demo script
+│   └── assets/                   # Extracted training curves & confusion matrix
 ├── src/emotix/
 │   ├── __init__.py
 │   ├── config.py                 # Labels, colors, hyperparameters, thresholds
@@ -103,7 +106,15 @@ Place your dataset under `data/raw/train/<emotion>/` and `data/raw/test/<emotion
 PYTHONPATH=src python -m emotix.train --epochs 50 --batch-size 64
 ```
 
-Trained weights are saved to `models/emotix_cnn.keras` along with `models/emotix_cnn.metrics.json`.
+Trained weights are saved to `models/emotix_cnn.keras` along with `models/emotix_cnn.metrics.json`. (If you already have `CNN_model.h5` from [notebooks/fer-2023.ipynb](notebooks/fer-2023.ipynb), place it in `models/CNN_model.h5` and `EmotionPredictor` will load it automatically.)
+
+### Baseline Notebook Results (`notebooks/fer-2023.ipynb`)
+
+- **Dataset**: FER-2013 (`28,709` training / `7,178` test images, `48×48` grayscale)
+- **Train Accuracy**: `72.20%` | **Validation Accuracy**: `63.60%` (75 epochs)
+
+![Training Curves](docs/assets/training_curves.png)
+![Confusion Matrix](docs/assets/confusion_matrix.png)
 
 ### 4. Run Real-Time OpenCV Webcam Mode
 

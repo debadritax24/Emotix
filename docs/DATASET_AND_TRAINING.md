@@ -47,4 +47,17 @@ PYTHONPATH=src python -m emotix.train \
 
 - **Best Checkpoint**: Saves the weights with highest `val_accuracy` to `models/emotix_cnn.keras`.
 - **Early Stopping**: Stops if `val_loss` does not improve for 8 epochs and restores best weights.
-- **Metrics Summary**: Writes `models/emotix_cnn.metrics.json` with completed epochs, best validation accuracy, and final validation loss.
+## 5. Baseline Notebook Results (`notebooks/fer-2023.ipynb`)
+
+From the included Kaggle training notebook ([notebooks/fer-2023.ipynb](../notebooks/fer-2023.ipynb)) on FER-2013 (`28,709` train / `7,178` test images, 75 epochs, `Adam(lr=1e-4)`):
+
+- **Train Accuracy**: `72.20%` (`loss: 0.7858`)
+- **Validation Accuracy**: `63.60%` (`loss: 0.9884`)
+- **Saved Weights**: `CNN_model.h5` (can be placed in `models/CNN_model.h5` and loaded directly by `EmotionPredictor`)
+
+### Training Accuracy & Loss Curves
+![Training Curves](assets/training_curves.png)
+
+### Validation Confusion Matrix
+![Confusion Matrix](assets/confusion_matrix.png)
+

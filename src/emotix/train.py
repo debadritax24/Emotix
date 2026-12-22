@@ -32,9 +32,10 @@ def train_model(
     train_datagen = ImageDataGenerator(
         rescale=1.0 / 255.0,
         rotation_range=15,
+        shear_range=0.2,
         width_shift_range=0.1,
         height_shift_range=0.1,
-        zoom_range=0.1,
+        zoom_range=0.2,
         horizontal_flip=True,
     )
     val_datagen = ImageDataGenerator(rescale=1.0 / 255.0)

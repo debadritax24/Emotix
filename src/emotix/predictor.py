@@ -58,7 +58,13 @@ class EmotionPredictor:
         return self._model is not None
 
     def _load_model(self) -> None:
-        if not self.model_path.exists():
+        candidate_paths = [self.model_path]
+        legacy_h5 = self.model_path.parent / "CNN_model.h5"
+        if legacy_h5 != self.model_path:
+            candidate_paths.append(legacy_h5)
+
+        resolved_path = next((p for p in candidate_paths if p.exists()), None)
+        if resolved_path is None:
             if not self.demo_fallback:
                 raise FileNotFoundError(
                     f"Trained model not found at {self.model_path}. "
@@ -69,7 +75,8 @@ class EmotionPredictor:
         try:
             import tensorflow as tf
 
-            self._model = tf.keras.models.load_model(self.model_path)
+            self._model = tf.keras.models.load_model(resolved_path)
+            self.model_path = resolved_path
         except Exception:
             if not self.demo_fallback:
                 raise

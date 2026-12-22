@@ -23,6 +23,7 @@ class EmotionPrediction:
     probabilities: dict[str, float]
     face: FaceRegion | None
     mode: str
+    face_detected: bool = True
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -32,6 +33,7 @@ class EmotionPrediction:
             "probabilities": {k: round(v, 4) for k, v in self.probabilities.items()},
             "face": self.face.to_dict() if self.face else None,
             "mode": self.mode,
+            "face_detected": self.face_detected,
         }
 
 
@@ -112,23 +114,37 @@ class EmotionPredictor:
             results.append(self._build_prediction(probs, region, mode))
         return results
 
-    def predict_image_bytes(self, image_bytes: bytes) -> EmotionPrediction:
-        """Predict emotion from an uploaded image (PNG/JPEG/WebP bytes)."""
+    def predict_image_bytes(
+        self,
+        image_bytes: bytes,
+        require_face: bool = False,
+    ) -> EmotionPrediction | None:
+        """Predict facial expression from image bytes (PNG/JPEG/WebP).
+
+        When ``require_face`` is True (e.g. live camera frames) and the image is
+        at least 64px on each side with OpenCV enabled, returns ``None`` if no
+        frontal face is detected instead of scoring the empty background.
+        """
         pil_image = self.preprocessor.load_pil_from_bytes(image_bytes)
+        face_detected = True
 
         if self.preprocessor.has_opencv:
             import numpy as np
 
-            cv2 = self.preprocessor._cv2
+            cv2 = self._cv2_module()
             rgb = np.array(pil_image)
             bgr = cv2.cvtColor(rgb, cv2.COLOR_RGB2BGR)
-            frame_preds = self.predict_frame_bgr(bgr)
-            if frame_preds:
-                # Return the largest detected face
-                return max(
-                    frame_preds,
-                    key=lambda p: (p.face.width * p.face.height) if p.face else 0,
-                )
+            h, w = bgr.shape[:2]
+            if min(h, w) >= 64:
+                frame_preds = self.predict_frame_bgr(bgr)
+                if frame_preds:
+                    return max(
+                        frame_preds,
+                        key=lambda p: (p.face.width * p.face.height) if p.face else 0,
+                    )
+                if require_face:
+                    return None
+                face_detected = False
 
         if self.is_cnn_loaded:
             import numpy as np
@@ -147,13 +163,22 @@ class EmotionPredictor:
             mode = "demo-heuristic"
 
         w, h = pil_image.size
-        return self._build_prediction(probs, FaceRegion(0, 0, w, h), mode)
+        return self._build_prediction(
+            probs,
+            FaceRegion(0, 0, w, h),
+            mode,
+            face_detected=face_detected,
+        )
+
+    def _cv2_module(self) -> Any:
+        return self.preprocessor._cv2
 
     def _build_prediction(
         self,
         probs: dict[str, float],
         region: FaceRegion | None,
         mode: str,
+        face_detected: bool = True,
     ) -> EmotionPrediction:
         dominant = max(probs, key=lambda k: probs[k])
         return EmotionPrediction(
@@ -163,6 +188,7 @@ class EmotionPredictor:
             probabilities=probs,
             face=region,
             mode=mode,
+            face_detected=face_detected,
         )
 
     def _heuristic_probabilities(self, image: Image.Image) -> dict[str, float]:

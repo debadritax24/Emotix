@@ -3,260 +3,578 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Emotix — Emotion Detection Made Smarter</title>
+  <title>EMOTIX — AI Facial Expression Console</title>
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@600;700;800&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="{{ url_for('static', filename='style.css', v='2') }}" />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&family=Space+Grotesk:wght@600;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="{{ url_for('static', filename='style.css', v='3') }}" />
 </head>
 <body>
-  <div class="ambient-glow" aria-hidden="true"></div>
-
-  <!-- Top Navigation -->
-  <header class="navbar">
-    <a href="#scanner" class="brand">
-      <span class="brand-mark" aria-hidden="true">
-        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
-          <path d="M4 8V5a1 1 0 0 1 1-1h3M16 4h3a1 1 0 0 1 1 1v3M20 16v3a1 1 0 0 1-1 1h-3M8 20H5a1 1 0 0 1-1-1v-3"/>
-          <circle cx="9.5" cy="10" r="1" fill="currentColor" stroke="none"/>
-          <circle cx="14.5" cy="10" r="1" fill="currentColor" stroke="none"/>
-          <path d="M9.5 14.5c.8.8 4.2.8 5 0"/>
-        </svg>
-      </span>
-      <span class="brand-name">Emotix</span>
-    </a>
-
-    <nav class="nav-pill" aria-label="Primary">
-      <a href="#scanner" class="nav-link active">Scanner</a>
-      <a href="#music-section" class="nav-link">Music Engine</a>
-      <a href="#wellness-section" class="nav-link">Wellness</a>
-      <span class="nav-divider"></span>
-      <span class="model-badge {{ 'is-cnn' if cnn_loaded else 'is-demo' }}">
-        <span class="dot"></span>
-        {{ 'CNN Active' if cnn_loaded else 'Demo Mode' }}
-      </span>
-    </nav>
-
-    <div class="nav-actions">
-      <label for="file-input" class="cta-pill-outline">
-        <span>Upload Photo</span>
-        <span class="cta-circle" aria-hidden="true">↗</span>
-      </label>
-      <input id="file-input" type="file" accept="image/*" hidden />
-    </div>
-  </header>
-
-  <!-- Hero + Live Scanner Workspace -->
-  <main id="scanner" class="hero-stage">
-    <!-- Left Editorial Column -->
-    <section class="hero-copy">
-      <p class="eyebrow">AI POWERED</p>
-      <h1 class="headline">Emotion<br />Detection<br />Made Smarter</h1>
-      <p class="subcopy">
-        Our CNN-driven facial expression engine extracts subtle physiological cues in real time—powering mood-matched music and proactive mental-health check-ins.
-      </p>
-
-      <div class="cta-row">
-        <button id="btn-start-cam" class="btn-white-pill" type="button">
-          <span>Try Live Scan</span>
-          <span aria-hidden="true">→</span>
-        </button>
-        <button id="btn-stop-cam" class="btn-ghost-circle hidden" type="button" title="Stop Camera">
-          <span class="play-ring" aria-hidden="true">■</span>
-          <span>Stop Camera</span>
-        </button>
-        <button id="btn-snap" class="btn-ghost-circle" type="button">
-          <span class="play-ring" aria-hidden="true">▶</span>
-          <span id="btn-snap-label">Analyze Frame</span>
-        </button>
-      </div>
-
-      <p id="error-banner" class="error-banner hidden" role="alert"></p>
-
-      <div class="metrics-strip">
-        <div class="metric">
-          <div class="metric-val">7 Classes</div>
-          <div class="metric-lbl">FER-2013 Taxonomy</div>
-        </div>
-        <div class="metric">
-          <div class="metric-val">&lt; 1s</div>
-          <div class="metric-lbl">Avg. Inference Time</div>
-        </div>
-        <div class="metric">
-          <div class="metric-val">28K+</div>
-          <div class="metric-lbl">Training Samples</div>
-        </div>
-      </div>
-    </section>
-
-    <!-- Center Focal Viewport with Corner Brackets & Mesh -->
-    <section class="scanner-viewport">
-      <div id="reticle-frame" class="reticle-frame">
-        <span class="corner tl" aria-hidden="true"></span>
-        <span class="corner tr" aria-hidden="true"></span>
-        <span class="corner bl" aria-hidden="true"></span>
-        <span class="corner br" aria-hidden="true"></span>
-
-        <video id="webcam" autoplay playsinline muted></video>
-        <img id="preview-img" class="hidden" alt="Uploaded face preview" />
-        <canvas id="snapshot-canvas" hidden></canvas>
-
-        <!-- Idle placeholder before camera or upload -->
-        <div id="idle-overlay" class="idle-overlay">
-          <svg class="mesh-svg" viewBox="0 0 240 280" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
-            <g stroke="rgba(255,255,255,0.28)" stroke-width="0.9">
-              <polygon points="120,42 74,78 64,142 84,206 120,236 156,206 176,142 166,78"/>
-              <polyline points="74,78 120,96 166,78"/>
-              <polyline points="64,142 120,136 176,142"/>
-              <polyline points="84,206 120,186 156,206"/>
-              <line x1="120" y1="42" x2="120" y2="236"/>
-              <line x1="74" y1="78" x2="84" y2="206"/>
-              <line x1="166" y1="78" x2="156" y2="206"/>
-              <line x1="64" y1="142" x2="120" y2="96"/>
-              <line x1="176" y1="142" x2="120" y2="96"/>
-            </g>
-            <g fill="rgba(255,255,255,0.75)">
-              <circle cx="120" cy="42" r="2.2"/><circle cx="74" cy="78" r="2.2"/><circle cx="166" cy="78" r="2.2"/>
-              <circle cx="120" cy="96" r="2.2"/><circle cx="64" cy="142" r="2.2"/><circle cx="120" cy="136" r="2.2"/>
-              <circle cx="176" cy="142" r="2.2"/><circle cx="84" cy="206" r="2.2"/><circle cx="120" cy="186" r="2.2"/>
-              <circle cx="156" cy="206" r="2.2"/><circle cx="120" cy="236" r="2.2"/>
-            </g>
-          </svg>
-          <p class="idle-text">Start live camera or upload a photo to scan</p>
-        </div>
-
-        <!-- Live face bounding-box overlay -->
-        <div id="face-box" class="face-box hidden"></div>
-      </div>
-    </section>
-
-    <!-- Right Floating Telemetry Card -->
-    <aside class="telemetry-card">
-      <div class="telemetry-status">
-        <span id="status-dot" class="status-dot"></span>
-        <span id="status-text">Ready to Scan</span>
-      </div>
-
-      <div id="pred-confidence" class="telemetry-score">--%</div>
-      <div class="telemetry-caption">Confidence</div>
-
-      <div class="subject-row">
-        <div id="pred-emoji" class="subject-avatar">🙂</div>
-        <div>
-          <div id="pred-emotion" class="subject-emotion">Awaiting Input</div>
-          <div id="pred-mode" class="subject-meta">Mode: --</div>
-        </div>
-      </div>
-
-      <div class="checklist">
-        <div class="check-item" id="step-face">
-          <span class="check-icon">
-            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 8V5a1 1 0 0 1 1-1h3M16 4h3a1 1 0 0 1 1 1v3M20 16v3a1 1 0 0 1-1 1h-3M8 20H5a1 1 0 0 1-1-1v-3"/><circle cx="12" cy="12" r="3"/></svg>
+  <div class="console-shell">
+    <!-- Sidebar Navigation -->
+    <aside class="sidebar" id="sidebar">
+      <div class="sidebar-top">
+        <a href="#overview" class="brand" data-nav="overview">
+          <span class="brand-icon" aria-hidden="true">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+              <path d="M4 8V5a1 1 0 0 1 1-1h3M16 4h3a1 1 0 0 1 1 1v3M20 16v3a1 1 0 0 1-1 1h-3M8 20H5a1 1 0 0 1-1-1v-3"/>
+              <circle cx="9.5" cy="10.5" r="1" fill="currentColor" stroke="none"/>
+              <circle cx="14.5" cy="10.5" r="1" fill="currentColor" stroke="none"/>
+              <path d="M9.5 14.5c.9.8 4.1.8 5 0"/>
+            </svg>
           </span>
-          <div class="check-copy">
-            <div class="check-title">Face Detection</div>
-            <div class="check-sub" id="step-face-sub">Standby</div>
+          <div>
+            <div class="brand-title">EMOTIX</div>
+            <div class="brand-sub">Vision Console</div>
           </div>
-          <span class="check-tick">✓</span>
-        </div>
+        </a>
 
-        <div class="check-item" id="step-cnn">
-          <span class="check-icon">
-            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 2L4 6v6c0 5.2 3.4 9.9 8 11 4.6-1.1 8-5.8 8-11V6l-8-4z"/></svg>
-          </span>
-          <div class="check-copy">
-            <div class="check-title">CNN Feature Extraction</div>
-            <div class="check-sub" id="step-cnn-sub">Standby</div>
-          </div>
-          <span class="check-tick">✓</span>
-        </div>
-
-        <div class="check-item" id="step-sync">
-          <span class="check-icon">
-            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/></svg>
-          </span>
-          <div class="check-copy">
-            <div class="check-title">Mood &amp; Wellness Sync</div>
-            <div class="check-sub" id="step-sync-sub">Standby</div>
-          </div>
-          <span class="check-tick">✓</span>
-        </div>
+        <button id="btn-mobile-menu" class="icon-btn mobile-only" type="button" aria-label="Toggle navigation">☰</button>
       </div>
 
-      <div class="telemetry-footer">
-        <button id="btn-reset" class="btn-subtle" type="button">Reset Session</button>
+      <nav class="side-nav" id="side-nav" aria-label="Main navigation">
+        <button class="nav-item active" type="button" data-view="overview">
+          <span class="nav-glyph">◈</span>
+          <span>Overview</span>
+        </button>
+        <button class="nav-item" type="button" data-view="live">
+          <span class="nav-glyph">◎</span>
+          <span>Live Detection</span>
+        </button>
+        <button class="nav-item" type="button" data-view="upload">
+          <span class="nav-glyph">◰</span>
+          <span>Image Analysis</span>
+        </button>
+        <button class="nav-item" type="button" data-view="analytics">
+          <span class="nav-glyph">▤</span>
+          <span>Analytics</span>
+        </button>
+        <button class="nav-item" type="button" data-view="settings">
+          <span class="nav-glyph">⚙</span>
+          <span>Settings</span>
+        </button>
+      </nav>
+
+      <div class="sidebar-footer">
+        <div class="system-status-card">
+          <div class="status-row">
+            <span id="system-dot" class="status-dot online"></span>
+            <span id="system-status-text">System Online</span>
+          </div>
+          <div class="status-meta">
+            <span id="sidebar-mode-badge" class="mode-pill {{ 'is-cnn' if cnn_loaded else 'is-demo' }}">
+              {{ 'CNN Inference' if cnn_loaded else 'Demo Fallback' }}
+            </span>
+          </div>
+        </div>
+        <p class="responsible-mini">
+          Predicts visible facial expressions only. Raw camera frames are never saved.
+        </p>
       </div>
     </aside>
-  </main>
 
-  <!-- Lower Telemetry Strip: Probabilities, Music Engine, Wellness Monitor -->
-  <section class="lower-grid">
-    <div class="glass-panel">
-      <div class="panel-head">
-        <h2>Expression Distribution</h2>
-        <span class="panel-tag">7-Class Softmax</span>
-      </div>
-      <div id="prob-bars" class="prob-bars">
-        {% for label in emotions %}
-        <div class="bar-row" data-label="{{ label }}">
-          <span class="bar-label">{{ label }}</span>
-          <div class="bar-track"><div class="bar-fill" style="width: 0%"></div></div>
-          <span class="bar-pct">0%</span>
+    <!-- Main Workspace -->
+    <div class="main-area">
+      <!-- Top Bar -->
+      <header class="topbar">
+        <div>
+          <h1 id="page-title" class="page-title">Overview Dashboard</h1>
+          <p id="page-subtitle" class="page-subtitle">Real-time CNN facial-expression recognition telemetry</p>
         </div>
-        {% endfor %}
-      </div>
-    </div>
-
-    <div id="music-section" class="glass-panel">
-      <div class="panel-head">
-        <h2>Mood-Based Music</h2>
-        <span id="music-genre" class="panel-tag">{{ default_music.genre }}</span>
-      </div>
-      <div class="music-controls-row">
-        <p id="music-vibe" class="panel-sub" style="margin:0">{{ default_music.vibe }}</p>
-        <button id="btn-audio-toggle" class="btn-subtle" type="button">▶ Play Mood Synth</button>
-      </div>
-      <ul id="track-list" class="track-list">
-        {% for t in default_music.tracks %}
-        <li>
-          <span><strong>{{ t.title }}</strong> — {{ t.artist }}</span>
-          <span class="track-actions">
-            <span class="bpm-tag">{{ t.bpm }} BPM</span>
-            <a class="track-link" href="https://music.youtube.com/search?q={{ (t.title ~ ' ' ~ t.artist)|urlencode }}" target="_blank" rel="noopener noreferrer">Play ↗</a>
+        <div class="topbar-actions">
+          <span id="top-model-pill" class="chip {{ 'chip-accent' if cnn_loaded else 'chip-warn' }}">
+            {{ 'Model: ' ~ model_meta.model_file if cnn_loaded else 'Demo Fallback Mode' }}
           </span>
-        </li>
-        {% endfor %}
-      </ul>
+          <button class="btn btn-secondary" type="button" data-jump="upload">Upload Image</button>
+          <button class="btn btn-primary" type="button" data-jump="live">Live Detection</button>
+        </div>
+      </header>
+
+      <!-- Global Responsible Use Banner -->
+      <div class="notice-bar">
+        <span class="notice-dot"></span>
+        <span>
+          <strong>Visible Expression Scope:</strong> Outputs represent model predictions of visible facial configurations across 7 classes and do not verify internal feelings or psychological states.
+        </span>
+      </div>
+
+      <!-- VIEW 1: OVERVIEW DASHBOARD -->
+      <section id="view-overview" class="view active">
+        <div class="kpi-grid">
+          <article class="card kpi-card">
+            <div class="kpi-label">Active Inference Engine</div>
+            <div id="ov-engine" class="kpi-value">{{ 'CNN Model' if cnn_loaded else 'Demo Fallback' }}</div>
+            <div id="ov-engine-sub" class="kpi-sub">{{ model_meta.model_file if cnn_loaded else 'No trained weights loaded' }}</div>
+          </article>
+          <article class="card kpi-card">
+            <div class="kpi-label">Session Predictions</div>
+            <div id="ov-total" class="kpi-value mono">{{ session_stats.total_predictions }}</div>
+            <div class="kpi-sub">In-memory current session</div>
+          </article>
+          <article class="card kpi-card">
+            <div class="kpi-label">Avg. Inference Latency</div>
+            <div id="ov-latency" class="kpi-value mono">{{ session_stats.avg_processing_ms }} ms</div>
+            <div class="kpi-sub">Measured server roundtrip</div>
+          </article>
+          <article class="card kpi-card">
+            <div class="kpi-label">Dominant Expression</div>
+            <div id="ov-dominant" class="kpi-value">{{ session_stats.dominant_expression or '—' }}</div>
+            <div id="ov-avg-conf" class="kpi-sub">Avg confidence: {{ (session_stats.avg_confidence * 100)|round(1) if session_stats.total_predictions else 0 }}%</div>
+          </article>
+        </div>
+
+        <div class="overview-grid">
+          <!-- Live Detection Preview Card -->
+          <article class="card">
+            <div class="card-head">
+              <h2>Live Detection Preview</h2>
+              <span id="ov-cam-badge" class="chip">Camera Idle</span>
+            </div>
+            <div class="ov-preview-body">
+              <div class="ov-expression-box">
+                <div id="ov-last-emoji" class="ov-emoji">◎</div>
+                <div>
+                  <div id="ov-last-label" class="ov-label">No scans recorded yet</div>
+                  <div id="ov-last-meta" class="ov-meta">Start Live Detection or analyze an image to view predictions.</div>
+                </div>
+              </div>
+              <div class="ov-actions">
+                <button class="btn btn-primary" type="button" data-jump="live">Open Live Detection</button>
+                <button class="btn btn-secondary" type="button" data-jump="upload">Open Image Analysis</button>
+              </div>
+            </div>
+          </article>
+
+          <!-- Expression Distribution Chart -->
+          <article class="card">
+            <div class="card-head">
+              <h2>Expression Distribution</h2>
+              <span class="chip">Session Counts</span>
+            </div>
+            <div id="ov-dist-bars" class="bar-list">
+              {% for label in emotions %}
+              <div class="bar-row" data-ov-label="{{ label }}">
+                <span class="bar-name">{{ label }}</span>
+                <div class="bar-track"><div class="bar-fill" style="width: 0%"></div></div>
+                <span class="bar-val mono">0</span>
+              </div>
+              {% endfor %}
+            </div>
+            <p id="ov-dist-empty" class="empty-note">Run an analysis to populate real expression counts.</p>
+          </article>
+
+          <!-- Recent Analysis Sessions -->
+          <article class="card span-2">
+            <div class="card-head">
+              <h2>Recent Analysis Sessions</h2>
+              <button id="btn-ov-reset" class="btn btn-ghost btn-sm" type="button">Clear Session</button>
+            </div>
+            <div class="table-wrap">
+              <table class="data-table">
+                <thead>
+                  <tr>
+                    <th>Time (UTC)</th>
+                    <th>Source</th>
+                    <th>Predicted Expression</th>
+                    <th>Confidence</th>
+                    <th>Face Detected</th>
+                    <th>Pipeline Mode</th>
+                    <th>Latency</th>
+                  </tr>
+                </thead>
+                <tbody id="ov-recent-body">
+                  <tr>
+                    <td colspan="7" class="table-empty">No predictions recorded in this session yet.</td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+          </article>
+
+          <!-- Model Status & Processing Statistics -->
+          <article class="card span-2">
+            <div class="card-head">
+              <h2>Model Status &amp; Processing Specifications</h2>
+              <span class="chip {{ 'chip-accent' if model_meta.opencv_available else 'chip-warn' }}">
+                OpenCV Haar: {{ 'Ready' if model_meta.opencv_available else 'Unavailable' }}
+              </span>
+            </div>
+            <div class="spec-grid">
+              <div class="spec-item">
+                <span class="spec-key">Mode</span>
+                <span id="spec-mode" class="spec-val mono">{{ model_meta.mode }}</span>
+              </div>
+              <div class="spec-item">
+                <span class="spec-key">Weights File</span>
+                <span class="spec-val mono">{{ model_meta.model_file }}</span>
+              </div>
+              <div class="spec-item">
+                <span class="spec-key">CNN Input Tensor</span>
+                <span class="spec-val mono">{{ model_meta.input_shape[0] }}×{{ model_meta.input_shape[1] }}×{{ model_meta.input_shape[2] }}</span>
+              </div>
+              <div class="spec-item">
+                <span class="spec-key">Classes</span>
+                <span class="spec-val">{{ emotions|join(', ') }}</span>
+              </div>
+            </div>
+          </article>
+        </div>
+      </section>
+
+      <!-- VIEW 2: LIVE DETECTION -->
+      <section id="view-live" class="view">
+        <div class="split-layout">
+          <article class="card stage-card">
+            <div class="card-head">
+              <h2>Live Camera Feed</h2>
+              <div class="inline-controls">
+                <label class="toggle-inline">
+                  <input id="toggle-landmarks" type="checkbox" checked />
+                  <span>Facial Landmark Overlay</span>
+                </label>
+                <span id="live-state-pill" class="chip">Idle</span>
+              </div>
+            </div>
+
+            <!-- Camera Viewport -->
+            <div id="live-stage" class="camera-stage">
+              <video id="live-video" autoplay playsinline muted></video>
+              <canvas id="live-overlay" class="overlay-canvas"></canvas>
+              <canvas id="live-capture" hidden></canvas>
+
+              <!-- Consent Gate Overlay -->
+              <div id="live-consent-gate" class="stage-overlay">
+                <div class="overlay-box">
+                  <div class="overlay-icon">◎</div>
+                  <h3>Camera Consent Required</h3>
+                  <p>
+                    EMOTIX processes video frames transiently in memory for visible facial-expression classification. Raw camera frames are <strong>not saved</strong> to disk.
+                  </p>
+                  <button id="btn-grant-camera" class="btn btn-primary" type="button">Grant Access &amp; Start Camera</button>
+                </div>
+              </div>
+
+              <!-- Loading / Error / Permission Denied Overlay -->
+              <div id="live-status-overlay" class="stage-overlay hidden">
+                <div class="overlay-box">
+                  <div id="live-overlay-title" class="overlay-title">Initializing Camera...</div>
+                  <p id="live-overlay-desc"></p>
+                  <button id="btn-retry-camera" class="btn btn-secondary hidden" type="button">Retry Camera</button>
+                </div>
+              </div>
+
+              <!-- No Face Detected Banner -->
+              <div id="live-noface-banner" class="noface-banner hidden">
+                No frontal face detected in frame — center your face with even lighting
+              </div>
+            </div>
+
+            <div class="stage-footer">
+              <div class="btn-group">
+                <button id="btn-cam-start" class="btn btn-primary" type="button">Start Camera</button>
+                <button id="btn-cam-stop" class="btn btn-secondary" type="button" disabled>Stop Camera</button>
+                <button id="btn-cam-once" class="btn btn-ghost" type="button" disabled>Capture Frame</button>
+              </div>
+              <span id="live-latency" class="mono muted-text">Latency: -- ms</span>
+            </div>
+          </article>
+
+          <article class="card telemetry-panel">
+            <div class="card-head">
+              <h2>Predicted Expression</h2>
+              <span id="live-mode-chip" class="chip">{{ model_meta.mode }}</span>
+            </div>
+
+            <div class="prediction-hero">
+              <div id="live-pred-emoji" class="pred-emoji">◎</div>
+              <div>
+                <div class="pred-caption">Predicted Visible Facial Expression</div>
+                <div id="live-pred-label" class="pred-label">Awaiting Camera</div>
+                <div id="live-pred-conf" class="pred-conf mono">Confidence: --</div>
+              </div>
+            </div>
+
+            <h3 class="section-label">7-Class Confidence Breakdown</h3>
+            <div id="live-prob-bars" class="bar-list">
+              {% for label in emotions %}
+              <div class="bar-row" data-live-label="{{ label }}">
+                <span class="bar-name">{{ label }}</span>
+                <div class="bar-track"><div class="bar-fill" style="width: 0%"></div></div>
+                <span class="bar-val mono">0.0%</span>
+              </div>
+              {% endfor %}
+            </div>
+
+            <p class="disclaimer-box">
+              Facial expression scores reflect visible muscle configurations only and do not infer internal mental or emotional states.
+            </p>
+          </article>
+        </div>
+      </section>
+
+      <!-- VIEW 3: IMAGE ANALYSIS -->
+      <section id="view-upload" class="view">
+        <div class="split-layout">
+          <article class="card stage-card">
+            <div class="card-head">
+              <h2>Image Upload &amp; Preview</h2>
+              <div class="btn-group">
+                <button id="btn-upload-another" class="btn btn-ghost btn-sm" type="button">Upload Another</button>
+                <button id="btn-upload-clear" class="btn btn-ghost btn-sm" type="button" disabled>Clear</button>
+              </div>
+            </div>
+
+            <div id="dropzone" class="dropzone" tabindex="0" role="button" aria-label="Upload image">
+              <input id="upload-input" type="file" accept="image/*" hidden />
+              <div id="dropzone-prompt" class="dropzone-prompt">
+                <div class="overlay-icon">◰</div>
+                <p><strong>Drag &amp; drop</strong> a facial image here, or click to browse</p>
+                <span class="muted-text">Supports PNG, JPG, WebP · Processed transiently in memory</span>
+              </div>
+              <div id="upload-preview-wrap" class="upload-preview-wrap hidden">
+                <img id="upload-preview" alt="Selected image preview" />
+                <canvas id="upload-overlay" class="overlay-canvas"></canvas>
+              </div>
+            </div>
+
+            <div id="upload-error" class="inline-alert error hidden" role="alert"></div>
+            <div id="upload-noface-note" class="inline-alert warn hidden">
+              No frontal face bounding box detected by Haar Cascade — full image evaluated directly.
+            </div>
+
+            <div class="stage-footer">
+              <button id="btn-analyze-image" class="btn btn-primary" type="button" disabled>Analyze Expression</button>
+              <span id="upload-latency" class="mono muted-text">Latency: -- ms</span>
+            </div>
+          </article>
+
+          <article class="card telemetry-panel">
+            <div class="card-head">
+              <h2>Analysis Result</h2>
+              <span id="upload-mode-chip" class="chip">{{ model_meta.mode }}</span>
+            </div>
+
+            <div class="prediction-hero">
+              <div id="up-pred-emoji" class="pred-emoji">◰</div>
+              <div>
+                <div class="pred-caption">Predicted Visible Facial Expression</div>
+                <div id="up-pred-label" class="pred-label">No Image Analyzed</div>
+                <div id="up-pred-conf" class="pred-conf mono">Confidence: --</div>
+              </div>
+            </div>
+
+            <h3 class="section-label">7-Class Confidence Breakdown</h3>
+            <div id="upload-prob-bars" class="bar-list">
+              {% for label in emotions %}
+              <div class="bar-row" data-up-label="{{ label }}">
+                <span class="bar-name">{{ label }}</span>
+                <div class="bar-track"><div class="bar-fill" style="width: 0%"></div></div>
+                <span class="bar-val mono">0.0%</span>
+              </div>
+              {% endfor %}
+            </div>
+          </article>
+        </div>
+      </section>
+
+      <!-- VIEW 4: ANALYTICS -->
+      <section id="view-analytics" class="view">
+        <div class="kpi-grid">
+          <article class="card kpi-card">
+            <div class="kpi-label">Total Session Analyses</div>
+            <div id="an-total" class="kpi-value mono">0</div>
+            <div class="kpi-sub">Observed live + uploaded predictions</div>
+          </article>
+          <article class="card kpi-card">
+            <div class="kpi-label">Dominant Expression</div>
+            <div id="an-dominant" class="kpi-value">—</div>
+            <div class="kpi-sub">Most frequent in current session</div>
+          </article>
+          <article class="card kpi-card">
+            <div class="kpi-label">Mean Confidence</div>
+            <div id="an-conf" class="kpi-value mono">0.0%</div>
+            <div class="kpi-sub">Across observed predictions</div>
+          </article>
+          <article class="card kpi-card">
+            <div class="kpi-label">Mean Processing Time</div>
+            <div id="an-latency" class="kpi-value mono">0.0 ms</div>
+            <div class="kpi-sub">Server-measured latency</div>
+          </article>
+        </div>
+
+        <div class="analytics-grid">
+          <article class="card">
+            <div class="card-head">
+              <h2>Session Expression Distribution</h2>
+              <span class="chip">Observed Only</span>
+            </div>
+            <div class="donut-layout">
+              <svg id="an-donut" class="donut-svg" viewBox="0 0 160 160" aria-label="Expression distribution chart"></svg>
+              <div id="an-legend" class="legend-list"></div>
+            </div>
+            <p id="an-empty-msg" class="empty-note">No session analytics available yet. Run Live Detection or Image Analysis to collect real observations.</p>
+          </article>
+
+          <article class="card">
+            <div class="card-head">
+              <h2>Stored Model Training Telemetry</h2>
+              <span class="chip">From Disk</span>
+            </div>
+            <div id="an-training-box" class="spec-grid">
+              {% if model_meta.training_metrics %}
+                <div class="spec-item">
+                  <span class="spec-key">Epochs Completed</span>
+                  <span class="spec-val mono">{{ model_meta.training_metrics.epochs_completed }}</span>
+                </div>
+                <div class="spec-item">
+                  <span class="spec-key">Best Val Accuracy</span>
+                  <span class="spec-val mono">{{ (model_meta.training_metrics.best_val_accuracy * 100)|round(2) }}%</span>
+                </div>
+                <div class="spec-item">
+                  <span class="spec-key">Final Val Loss</span>
+                  <span class="spec-val mono">{{ model_meta.training_metrics.final_val_loss|round(4) }}</span>
+                </div>
+              {% else %}
+                <p class="empty-note">
+                  No <code>.metrics.json</code> file found on disk for <code>{{ model_meta.model_file }}</code>. Training metrics appear here automatically once a training run completes.
+                </p>
+              {% endif %}
+            </div>
+          </article>
+
+          <article class="card span-2">
+            <div class="card-head">
+              <h2>Session Analysis Log</h2>
+              <div class="btn-group">
+                <button id="btn-export-json" class="btn btn-ghost btn-sm" type="button">Export JSON</button>
+                <button id="btn-an-clear" class="btn btn-ghost btn-sm" type="button">Clear Session</button>
+              </div>
+            </div>
+            <div class="table-wrap">
+              <table class="data-table">
+                <thead>
+                  <tr>
+                    <th>Time (UTC)</th>
+                    <th>Source</th>
+                    <th>Expression</th>
+                    <th>Confidence</th>
+                    <th>Face Detected</th>
+                    <th>Mode</th>
+                    <th>Latency</th>
+                  </tr>
+                </thead>
+                <tbody id="an-log-body">
+                  <tr>
+                    <td colspan="7" class="table-empty">No session history recorded yet.</td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+          </article>
+        </div>
+      </section>
+
+      <!-- VIEW 5: SETTINGS -->
+      <section id="view-settings" class="view">
+        <div class="settings-grid">
+          <article class="card">
+            <div class="card-head">
+              <h2>Camera Permissions &amp; Preferences</h2>
+              <span id="perm-badge" class="chip">Checking...</span>
+            </div>
+            <div class="setting-list">
+              <div class="setting-row">
+                <div>
+                  <div class="setting-title">Browser Camera Permission</div>
+                  <div class="setting-desc">Verify whether webcam access is granted, prompted, or denied.</div>
+                </div>
+                <button id="btn-check-perm" class="btn btn-secondary btn-sm" type="button">Check Status</button>
+              </div>
+              <label class="setting-row">
+                <div>
+                  <div class="setting-title">Require Explicit Camera Consent</div>
+                  <div class="setting-desc">Display privacy notice before activating the webcam stream.</div>
+                </div>
+                <input id="pref-consent" type="checkbox" checked />
+              </label>
+              <label class="setting-row">
+                <div>
+                  <div class="setting-title">Live Frame Polling Interval</div>
+                  <div class="setting-desc">Controls how often frames are sent to <code>/api/predict</code>.</div>
+                </div>
+                <select id="pref-interval" class="select-input">
+                  <option value="1000">1.0s (Fast)</option>
+                  <option value="1500" selected>1.5s (Balanced)</option>
+                  <option value="2500">2.5s (Low CPU)</option>
+                </select>
+              </label>
+              <label class="setting-row">
+                <div>
+                  <div class="setting-title">Draw Face Bounding Box</div>
+                  <div class="setting-desc">Render detected face rectangle on live and uploaded previews.</div>
+                </div>
+                <input id="pref-bbox" type="checkbox" checked />
+              </label>
+            </div>
+          </article>
+
+          <article class="card">
+            <div class="card-head">
+              <h2>Model Information</h2>
+              <span class="chip {{ 'chip-accent' if cnn_loaded else 'chip-warn' }}">
+                {{ 'CNN Loaded' if cnn_loaded else 'Demo Fallback' }}
+              </span>
+            </div>
+            <div class="spec-grid">
+              <div class="spec-item">
+                <span class="spec-key">Active Inference Mode</span>
+                <span id="set-mode" class="spec-val mono">{{ model_meta.mode }}</span>
+              </div>
+              <div class="spec-item">
+                <span class="spec-key">Model File</span>
+                <span class="spec-val mono">{{ model_meta.model_file }}</span>
+              </div>
+              <div class="spec-item">
+                <span class="spec-key">Input Shape</span>
+                <span class="spec-val mono">48 × 48 × 1 (Grayscale)</span>
+              </div>
+              <div class="spec-item">
+                <span class="spec-key">Face Detector</span>
+                <span class="spec-val">{{ 'OpenCV Haar Cascade' if model_meta.opencv_available else 'Unavailable (Full-image)' }}</span>
+              </div>
+            </div>
+          </article>
+
+          <article class="card span-2">
+            <div class="card-head">
+              <h2>Privacy &amp; Responsible AI Controls</h2>
+              <span class="chip chip-accent">No Raw Image Storage</span>
+            </div>
+            <div class="setting-list">
+              <div class="setting-row">
+                <div>
+                  <div class="setting-title">Ephemeral Image Processing</div>
+                  <div class="setting-desc">Uploaded photos and camera snapshots are decoded in memory for inference and never written to disk by default.</div>
+                </div>
+                <span class="chip chip-accent">Enforced</span>
+              </div>
+              <div class="setting-row">
+                <div>
+                  <div class="setting-title">Clear In-Memory Session Data</div>
+                  <div class="setting-desc">Immediately reset session expression counts, averages, and recent log entries on the server and UI.</div>
+                </div>
+                <button id="btn-set-reset" class="btn btn-secondary btn-sm" type="button">Reset Session Data</button>
+              </div>
+              <div class="disclaimer-box" style="margin-top: 0.25rem;">
+                <strong>Responsible Use Policy:</strong> EMOTIX estimates visible facial expression classes (<em>angry, disgust, fear, happy, neutral, sad, surprise</em>) from pixel patterns. It must not be used to infer internal feelings, diagnose mental-health conditions, or make automated high-stakes decisions.
+              </div>
+            </div>
+          </article>
+        </div>
+      </section>
     </div>
+  </div>
 
-    <div id="wellness-section" class="glass-panel">
-      <div class="panel-head">
-        <h2>Wellness Monitor</h2>
-        <span id="wellness-badge" class="panel-tag">Balanced</span>
-      </div>
-      <p id="wellness-summary" class="panel-sub">Window samples: 0/10 · Distress ratio: 0%</p>
-      <div class="distress-meter" aria-label="Distress ratio meter">
-        <div id="distress-fill" class="distress-fill" style="width: 0%"></div>
-      </div>
-      <div id="recent-chips" class="recent-chips"></div>
-
-      <div class="wellness-actions">
-        <button id="btn-toggle-support" class="btn-subtle" type="button">View Support Resources</button>
-      </div>
-
-      <div id="wellness-alert" class="wellness-alert hidden">
-        <div id="alert-title" class="alert-title">{{ support_resources.title }}</div>
-        <p id="alert-message" class="alert-msg">{{ support_resources.message }}</p>
-        <p id="alert-breathing" class="alert-breathing">{{ support_resources.breathing_prompt }}</p>
-        <ul id="alert-helplines" class="helplines">
-          {% for h in support_resources.helplines %}
-          <li>{{ h.region }}: {{ h.contact }}</li>
-          {% endfor %}
-        </ul>
-      </div>
-    </div>
-  </section>
-
-  <script src="{{ url_for('static', filename='app.js', v='2') }}"></script>
+  <script src="{{ url_for('static', filename='app.js', v='3') }}"></script>
 </body>
 </html>

@@ -53,20 +53,31 @@ class FacePreprocessor:
 
     def detect_faces_bgr(self, frame_bgr: Any) -> list[FaceRegion]:
         """Detect frontal faces in an OpenCV BGR frame."""
-        if not self.has_opencv:
+        if not self.has_opencv or frame_bgr is None:
             return []
+        h, w = frame_bgr.shape[:2]
+        # Tightly cropped 48x48 dataset images are already face ROIs;
+        # running Haar cascade on tiny images triggers OpenCV getScaleData assertions.
+        if min(h, w) < 64:
+            return []
+
         cv2 = self._cv2
         gray = cv2.cvtColor(frame_bgr, cv2.COLOR_BGR2GRAY)
         gray = cv2.equalizeHist(gray)
-        detections = self._cascade.detectMultiScale(
-            gray,
-            scaleFactor=1.15,
-            minNeighbors=5,
-            minSize=(40, 40),
-        )
+        min_dim = max(30, min(h, w) // 8)
+        try:
+            detections = self._cascade.detectMultiScale(
+                gray,
+                scaleFactor=1.15,
+                minNeighbors=5,
+                minSize=(min_dim, min_dim),
+            )
+        except cv2.error:
+            return []
+
         return [
-            FaceRegion(int(x), int(y), int(w), int(h))
-            for (x, y, w, h) in detections
+            FaceRegion(int(x), int(y), int(bw), int(bh))
+            for (x, y, bw, bh) in detections
         ]
 
     def prepare_face_array(self, frame_bgr: Any, region: FaceRegion) -> Any:

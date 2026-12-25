@@ -1,0 +1,16 @@
+{
+  "epochs_completed": 42,
+  "best_val_accuracy": 0.6849,
+  "final_val_loss": 0.8788,
+  "labels": [
+    "Angry",
+    "Disgust",
+    "Fear",
+    "Happy",
+    "Neutral",
+    "Sad",
+    "Surprise"
+  ],
+  "test_accuracy": 0.6785,
+  "test_loss": 0.8932
+}

@@ -17,8 +17,11 @@ def train_model(
     epochs: int,
     batch_size: int,
     learning_rate: float,
+    resume: bool = False,
+    initial_epoch: int | None = None,
 ) -> None:
-    """Train the Emotix CNN on directory-structured FER-2013 images."""
+    """Train or resume training the Emotix CNN on directory-structured FER-2013 images."""
+    import tensorflow as tf
     from tensorflow.keras import callbacks
     from tensorflow.keras.preprocessing.image import ImageDataGenerator
 
@@ -61,13 +64,34 @@ def train_model(
     )
 
     output_path.parent.mkdir(parents=True, exist_ok=True)
-    model = build_emotion_cnn(cfg)
+    metrics_path = output_path.with_suffix(".metrics.json")
+
+    start_epoch = initial_epoch or 0
+    prev_best_val_acc: float | None = None
+    if resume and output_path.exists():
+        model = tf.keras.models.load_model(output_path)
+        if metrics_path.exists():
+            try:
+                prev = json.loads(metrics_path.read_text(encoding="utf-8"))
+                if initial_epoch is None:
+                    start_epoch = int(prev.get("epochs_completed", 0))
+                if "best_val_accuracy" in prev:
+                    prev_best_val_acc = float(prev["best_val_accuracy"])
+            except Exception:
+                pass
+        print(
+            f"Resuming from {output_path} at epoch {start_epoch} "
+            f"(previous best val_accuracy={prev_best_val_acc})"
+        )
+    else:
+        model = build_emotion_cnn(cfg)
 
     cb_list = [
         callbacks.ModelCheckpoint(
             filepath=str(output_path),
             monitor="val_accuracy",
             save_best_only=True,
+            initial_value_threshold=prev_best_val_acc,
             verbose=1,
         ),
         callbacks.EarlyStopping(
@@ -89,16 +113,38 @@ def train_model(
         train_gen,
         validation_data=val_gen,
         epochs=cfg.epochs,
+        initial_epoch=start_epoch,
         callbacks=cb_list,
     )
 
-    metrics_path = output_path.with_suffix(".metrics.json")
-    metrics_payload = {
-        "epochs_completed": len(history.history.get("loss", [])),
-        "best_val_accuracy": max(history.history.get("val_accuracy", [0.0])),
-        "final_val_loss": history.history.get("val_loss", [0.0])[-1],
+    # Evaluate the best saved checkpoint on validation (and held-out test if present)
+    best_model = tf.keras.models.load_model(output_path) if output_path.exists() else model
+    val_loss, val_acc = best_model.evaluate(val_gen, verbose=0)
+    run_val_accs = history.history.get("val_accuracy", [])
+    best_val_acc = max([val_acc, *(run_val_accs or [0.0]), *( [prev_best_val_acc] if prev_best_val_acc is not None else [] )])
+
+    metrics_payload: dict[str, object] = {
+        "epochs_completed": start_epoch + len(history.history.get("loss", [])),
+        "best_val_accuracy": round(float(best_val_acc), 4),
+        "final_val_loss": round(float(val_loss), 4),
         "labels": list(EMOTION_LABELS),
     }
+
+    test_dir = val_dir.parent / "test"
+    if test_dir.is_dir():
+        test_gen = val_datagen.flow_from_directory(
+            directory=str(test_dir),
+            target_size=cfg.image_size,
+            color_mode="grayscale",
+            classes=classes,
+            batch_size=cfg.batch_size,
+            class_mode="categorical",
+            shuffle=False,
+        )
+        test_loss, test_acc = best_model.evaluate(test_gen, verbose=0)
+        metrics_payload["test_accuracy"] = round(float(test_acc), 4)
+        metrics_payload["test_loss"] = round(float(test_loss), 4)
+
     metrics_path.write_text(json.dumps(metrics_payload, indent=2), encoding="utf-8")
     print(f"Saved trained model to {output_path}")
     print(f"Saved training summary to {metrics_path}")
@@ -112,6 +158,8 @@ def main() -> None:
     parser.add_argument("--epochs", type=int, default=50)
     parser.add_argument("--batch-size", type=int, default=64)
     parser.add_argument("--lr", type=float, default=1e-3)
+    parser.add_argument("--resume", action="store_true", help="Resume from existing checkpoint.")
+    parser.add_argument("--initial-epoch", type=int, default=None)
     args = parser.parse_args()
 
     train_model(
@@ -121,6 +169,8 @@ def main() -> None:
         epochs=args.epochs,
         batch_size=args.batch_size,
         learning_rate=args.lr,
+        resume=args.resume,
+        initial_epoch=args.initial_epoch,
     )
 
 

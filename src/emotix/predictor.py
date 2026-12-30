@@ -69,9 +69,10 @@ class EmotionPredictor:
 
     def _load_model(self) -> None:
         candidate_paths = [self.model_path]
-        legacy_h5 = self.model_path.parent / "CNN_model.h5"
-        if legacy_h5 != self.model_path:
-            candidate_paths.append(legacy_h5)
+        if not self.is_production:
+            legacy_h5 = self.model_path.parent / "CNN_model.h5"
+            if legacy_h5 != self.model_path:
+                candidate_paths.append(legacy_h5)
 
         resolved_path = next((p for p in candidate_paths if p.exists()), None)
         if resolved_path is None:
@@ -81,6 +82,22 @@ class EmotionPredictor:
                     "Set EMOTIX_MODEL_URL/EMOTIX_MODEL_SHA256 or train a model first."
                 )
             return
+
+        # In production, enforce SHA-256 verification on the model artifact when configured
+        expected_sha = os.getenv("EMOTIX_MODEL_SHA256", "").strip().lower()
+        if self.is_production and expected_sha:
+            import hashlib
+
+            digest = hashlib.sha256()
+            with resolved_path.open("rb") as handle:
+                while chunk := handle.read(1024 * 1024):
+                    digest.update(chunk)
+            actual_sha = digest.hexdigest().lower()
+            if actual_sha != expected_sha:
+                raise RuntimeError(
+                    f"Model SHA-256 mismatch at {resolved_path}: "
+                    f"expected {expected_sha}, got {actual_sha}"
+                )
 
         try:
             import numpy as np

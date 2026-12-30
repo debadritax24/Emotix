@@ -3,7 +3,7 @@ services:
     name: emotix
     runtime: docker
     region: singapore
-    plan: starter
+    plan: standard
     healthCheckPath: /api/health
     autoDeploy: true
     envVars:
@@ -15,6 +15,10 @@ services:
         value: "false"
       - key: EMOTIX_SESSION_COOKIE_SECURE
         value: "true"
+      - key: EMOTIX_ENABLE_UPLOAD_DB
+        value: "false"
+      - key: EMOTIX_DB_BACKEND
+        value: mongodb
       - key: EMOTIX_MODEL_PATH
         value: /app/models/emotix_cnn.keras
       - key: SECRET_KEY
@@ -24,6 +28,10 @@ services:
       - key: EMOTIX_MODEL_SHA256
         sync: false
       - key: EMOTIX_REDIS_URL
+        sync: false
+      - key: EMOTIX_MONGO_URI
+        sync: false
+      - key: EMOTIX_API_TOKENS
         sync: false
       - key: EMOTIX_CORS_ORIGINS
         sync: false

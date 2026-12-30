@@ -376,19 +376,21 @@
           </article>
         </div>
 
+        {% if model_meta.upload_db_enabled %}
         <article class="card" style="margin-top: 1rem;">
           <div class="card-head">
             <h2>Stored Uploads ({{ 'MongoDB' if model_meta.storage_backend == 'mongodb' else 'SQLite' }})</h2>
             <div class="btn-group">
-              <span id="db-upload-count" class="chip">{{ model_meta.stored_uploads_count }} Stored</span>
+              <span id="db-upload-count" class="chip">Auth Required</span>
               <button id="btn-refresh-uploads" class="btn btn-ghost btn-sm" type="button">Refresh</button>
-              <button id="btn-clear-uploads" class="btn btn-ghost btn-sm" type="button">Clear Database</button>
+              <button id="btn-clear-uploads" class="btn btn-ghost btn-sm" type="button">Clear My Uploads</button>
             </div>
           </div>
           <div id="uploads-gallery" class="uploads-gallery">
-            <p class="empty-note">No uploaded images stored yet. Analyze an uploaded image to store it.</p>
+            <p class="empty-note">Enter your API token in Settings to view or store your uploads.</p>
           </div>
         </article>
+        {% endif %}
       </section>
 
       <!-- VIEW 4: ANALYTICS -->
@@ -565,20 +567,37 @@
               <span class="chip chip-accent">No Raw Image Storage</span>
             </div>
             <div class="setting-list">
+              {% if model_meta.upload_db_enabled %}
+              <label class="setting-row">
+                <div>
+                  <div class="setting-title">API Token (Required for Upload Storage)</div>
+                  <div class="setting-desc">Bearer token authenticating your per-user stored uploads. Kept only in browser memory.</div>
+                </div>
+                <input id="pref-api-token" class="select-input" type="password" placeholder="Bearer token" autocomplete="off" />
+              </label>
               <label class="setting-row">
                 <div>
                   <div class="setting-title">Store Uploaded Images ({{ 'MongoDB' if model_meta.storage_backend == 'mongodb' else 'SQLite' }})</div>
-                  <div class="setting-desc">Save uploaded images and predictions to the active database (<code>{{ model_meta.storage_backend }}</code>). Live webcam frames remain transient and are never saved.</div>
+                  <div class="setting-desc">Save uploaded images scoped to your authenticated user in <code>{{ model_meta.storage_backend }}</code>. Live webcam frames are never saved.</div>
                 </div>
-                <input id="pref-save-uploads" type="checkbox" checked />
+                <input id="pref-save-uploads" type="checkbox" />
               </label>
               <div class="setting-row">
                 <div>
-                  <div class="setting-title">Clear Stored Database Images</div>
-                  <div class="setting-desc">Permanently remove all uploaded images stored in the database.</div>
+                  <div class="setting-title">Clear My Stored Images</div>
+                  <div class="setting-desc">Permanently remove uploaded images owned by your authenticated token.</div>
                 </div>
-                <button id="btn-set-clear-db" class="btn btn-secondary btn-sm" type="button">Clear Stored Images</button>
+                <button id="btn-set-clear-db" class="btn btn-secondary btn-sm" type="button">Clear My Uploads</button>
               </div>
+              {% else %}
+              <div class="setting-row">
+                <div>
+                  <div class="setting-title">Ephemeral Image Processing</div>
+                  <div class="setting-desc">Upload persistence is disabled (<code>EMOTIX_ENABLE_UPLOAD_DB=false</code>). Uploaded images and webcam frames are processed in memory and never saved.</div>
+                </div>
+                <span class="chip chip-accent">Enforced</span>
+              </div>
+              {% endif %}
               <div class="setting-row">
                 <div>
                   <div class="setting-title">Clear In-Memory Session Data</div>
@@ -596,6 +615,6 @@
     </div>
   </div>
 
-  <script src="{{ url_for('static', filename='app.js', v='5') }}"></script>
+  <script src="{{ url_for('static', filename='app.js', v='6') }}"></script>
 </body>
 </html>

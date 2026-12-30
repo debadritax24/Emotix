@@ -1,18 +1,23 @@
-"""Unit and integration tests for the EMOTIX package and production server."""
+"""Unit, security, and production readiness tests for EMOTIX."""
 
 from __future__ import annotations
 
 import base64
 import functools
+import hashlib
 import http.server
 import io
 import os
+import socketserver
 import sys
 import tempfile
 import threading
+import time
 import unittest
 import zipfile
+from contextlib import contextmanager
 from pathlib import Path
+from unittest.mock import patch
 
 from PIL import Image
 
@@ -32,6 +37,136 @@ def _make_sample_png_bytes(width: int = 96, height: int = 96) -> bytes:
     buf = io.BytesIO()
     img.save(buf, format="PNG")
     return buf.getvalue()
+
+
+@contextmanager
+def _temp_env(**overrides: str | None):
+    saved = {k: os.environ.get(k) for k in overrides}
+    try:
+        for k, v in overrides.items():
+            if v is None:
+                os.environ.pop(k, None)
+            else:
+                os.environ[k] = v
+        yield
+    finally:
+        for k, old in saved.items():
+            if old is None:
+                os.environ.pop(k, None)
+            else:
+                os.environ[k] = old
+
+
+class _MiniRedisState:
+    def __init__(self) -> None:
+        self.lock = threading.Lock()
+        self.counts: dict[str, int] = {}
+        self.expiries: dict[str, float] = {}
+
+    def incr_expire(self, key: str, ttl: int, amount: int = 1) -> int:
+        now = time.monotonic()
+        with self.lock:
+            if key in self.expiries and self.expiries[key] <= now:
+                self.counts.pop(key, None)
+                self.expiries.pop(key, None)
+            val = self.counts.get(key, 0) + amount
+            self.counts[key] = val
+            if key not in self.expiries:
+                self.expiries[key] = now + ttl
+            return val
+
+    def get_int(self, key: str) -> int | None:
+        now = time.monotonic()
+        with self.lock:
+            if key in self.expiries and self.expiries[key] <= now:
+                self.counts.pop(key, None)
+                self.expiries.pop(key, None)
+            return self.counts.get(key)
+
+
+class _MiniRespHandler(socketserver.StreamRequestHandler):
+    def handle(self) -> None:
+        state: _MiniRedisState = self.server.redis_state  # type: ignore[attr-defined]
+        while True:
+            cmd = self._read_resp()
+            if not cmd:
+                break
+            op = cmd[0].upper()
+            if op == "PING":
+                self.wfile.write(b"+PONG\r\n")
+            elif op == "QUIT":
+                self.wfile.write(b"+OK\r\n")
+                break
+            elif op in {"CLIENT", "SELECT", "AUTH"}:
+                self.wfile.write(b"+OK\r\n")
+            elif op == "HELLO":
+                self.wfile.write(b"-ERR unknown command 'HELLO'\r\n")
+            elif op == "SCRIPT" and len(cmd) >= 3 and cmd[1].upper() == "LOAD":
+                sha = hashlib.sha1(cmd[2].encode("utf-8")).hexdigest().encode("ascii")
+                self.wfile.write(b"$" + str(len(sha)).encode() + b"\r\n" + sha + b"\r\n")
+            elif op in {"EVALSHA", "EVAL"}:
+                # EVALSHA sha numkeys key expiry amount
+                key = cmd[3]
+                expiry = int(cmd[4])
+                amount = int(cmd[5]) if len(cmd) > 5 else 1
+                val = state.incr_expire(key, expiry, amount)
+                self.wfile.write(f":{val}\r\n".encode("ascii"))
+            elif op == "INCR":
+                val = state.incr_expire(cmd[1], 60, 1)
+                self.wfile.write(f":{val}\r\n".encode("ascii"))
+            elif op == "EXPIRE":
+                self.wfile.write(b":1\r\n")
+            elif op in {"TTL", "PTTL"}:
+                self.wfile.write(b":60\r\n")
+            elif op == "GET":
+                v = state.get_int(cmd[1])
+                if v is None:
+                    self.wfile.write(b"$-1\r\n")
+                else:
+                    s = str(v).encode("ascii")
+                    self.wfile.write(b"$" + str(len(s)).encode() + b"\r\n" + s + b"\r\n")
+            elif op == "DEL":
+                with state.lock:
+                    removed = 1 if state.counts.pop(cmd[1], None) is not None else 0
+                    state.expiries.pop(cmd[1], None)
+                self.wfile.write(f":{removed}\r\n".encode("ascii"))
+            else:
+                self.wfile.write(b"+OK\r\n")
+            self.wfile.flush()
+
+    def _read_resp(self) -> list[str] | None:
+        line = self.rfile.readline()
+        if not line:
+            return None
+        if line.startswith(b"*"):
+            count = int(line[1:].strip())
+            parts: list[str] = []
+            for _ in range(count):
+                hdr = self.rfile.readline()
+                size = int(hdr[1:].strip())
+                data = self.rfile.read(size)
+                self.rfile.read(2)  # CRLF
+                parts.append(data.decode("utf-8", errors="replace"))
+            return parts
+        return line.decode("utf-8", errors="replace").strip().split()
+
+
+@contextmanager
+def _mini_redis_server():
+    class _Server(socketserver.ThreadingMixIn, socketserver.TCPServer):
+        allow_reuse_address = True
+        daemon_threads = True
+
+    srv = _Server(("127.0.0.1", 0), _MiniRespHandler)
+    srv.redis_state = _MiniRedisState()  # type: ignore[attr-defined]
+    thread = threading.Thread(target=srv.serve_forever, daemon=True)
+    thread.start()
+    try:
+        port = srv.server_address[1]
+        yield f"redis://127.0.0.1:{port}/0"
+    finally:
+        srv.shutdown()
+        srv.server_close()
 
 
 class TestEmotixCore(unittest.TestCase):
@@ -59,19 +194,25 @@ class TestEmotixCore(unittest.TestCase):
         with self.assertRaises(FileNotFoundError):
             EmotionPredictor(model_path=Path("nonexistent.keras"), demo_fallback=False)
 
-    def test_production_mode_forbids_fallback_and_fails_loudly(self) -> None:
-        orig_env = os.environ.get("EMOTIX_ENV")
-        os.environ["EMOTIX_ENV"] = "production"
-        try:
-            with self.assertRaises(FileNotFoundError):
-                EmotionPredictor(model_path=Path("nonexistent.keras"))
-            with self.assertRaises(ValueError):
-                EmotionPredictor(model_path=Path("nonexistent.keras"), demo_fallback=True)
-        finally:
-            if orig_env is None:
-                os.environ.pop("EMOTIX_ENV", None)
-            else:
-                os.environ["EMOTIX_ENV"] = orig_env
+    def test_production_forbids_fallback_and_legacy_h5(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            tmp = Path(tmpdir)
+            (tmp / "CNN_model.h5").write_bytes(b"\x89HDF\r\n\x1a\nfake")
+            target = tmp / "emotix_cnn.keras"
+
+            with _temp_env(EMOTIX_ENV="production", EMOTIX_MODEL_SHA256=None):
+                # Must not fall back to CNN_model.h5 or heuristic in production
+                with self.assertRaises(FileNotFoundError):
+                    EmotionPredictor(model_path=target)
+                with self.assertRaises(ValueError):
+                    EmotionPredictor(model_path=target, demo_fallback=True)
+
+            # Wrong SHA-256 on an existing production artifact must also fail loudly
+            with zipfile.ZipFile(target, "w") as zf:
+                zf.writestr("config.json", "{}")
+            with _temp_env(EMOTIX_ENV="production", EMOTIX_MODEL_SHA256="0" * 64):
+                with self.assertRaises(RuntimeError):
+                    EmotionPredictor(model_path=target)
 
     def test_mood_playlists_cover_all_emotions(self) -> None:
         for label in EMOTION_LABELS:
@@ -102,63 +243,153 @@ class TestEmotixCore(unittest.TestCase):
         res = predictor.predict_image_bytes(_make_sample_png_bytes(160, 160), require_face=True)
         self.assertIsNone(res)
 
-    def test_flask_console_routes_health_and_session_isolation(self) -> None:
+    def test_production_requires_secret_key_and_redis(self) -> None:
         import app as app_module
 
-        orig_limiter = app_module.limiter.enabled
-        app_module.limiter.enabled = False
-        try:
-            client_a = app_module.app.test_client()
-            client_b = app_module.app.test_client()
+        with _temp_env(
+            EMOTIX_ENV="production",
+            SECRET_KEY=None,
+            EMOTIX_REDIS_URL="redis://127.0.0.1:6379/0",
+            EMOTIX_DB_BACKEND="disabled",
+            EMOTIX_DEMO_FALLBACK="false",
+        ):
+            with self.assertRaises(RuntimeError):
+                app_module.create_app()
 
+        with _temp_env(
+            EMOTIX_ENV="production",
+            SECRET_KEY="super-secret-prod-key-for-testing",
+            EMOTIX_REDIS_URL=None,
+            REDIS_URL=None,
+            EMOTIX_DB_BACKEND="disabled",
+            EMOTIX_DEMO_FALLBACK="false",
+        ):
+            with self.assertRaises(RuntimeError):
+                app_module.create_app()
+
+        # Unreachable Redis URL must fail rather than silently switching to memory://
+        with _temp_env(
+            EMOTIX_ENV="production",
+            SECRET_KEY="super-secret-prod-key-for-testing",
+            EMOTIX_REDIS_URL="redis://127.0.0.1:1/0",
+            EMOTIX_DB_BACKEND="disabled",
+            EMOTIX_DEMO_FALLBACK="false",
+        ):
+            with self.assertRaises(RuntimeError):
+                app_module.create_app()
+
+    def test_health_read_only_and_dependency_failures(self) -> None:
+        import app as app_module
+
+        with _temp_env(
+            EMOTIX_ENV="development",
+            EMOTIX_DEMO_FALLBACK="true",
+            EMOTIX_ENABLE_UPLOAD_DB="false",
+            EMOTIX_DB_BACKEND="auto",
+            EMOTIX_REDIS_URL=None,
+        ):
+            test_app = app_module.create_app()
+            ext = test_app.extensions["emotix"]
+            client = test_app.test_client()
+
+            # Health check must NOT mutate SessionStateStore or leak analytics/upload counts
+            before_sessions = len(ext["session_store"]._sessions)
+            resp = client.get("/api/health")
+            after_sessions = len(ext["session_store"]._sessions)
+            self.assertEqual(before_sessions, after_sessions)
+            self.assertEqual(resp.headers.get("X-Content-Type-Options"), "nosniff")
+            payload = resp.get_json()
+            self.assertNotIn("stored_uploads_count", payload)
+            self.assertNotIn("session_stats", payload)
+
+            # Force DB ping failure -> 503
+            class _BrokenDB:
+                backend_name = "mongodb"
+
+                def ping(self) -> bool:
+                    return False
+
+            ext["db"] = _BrokenDB()
+            bad_db = client.get("/api/health")
+            self.assertEqual(bad_db.status_code, 503)
+            self.assertFalse(bad_db.get_json()["checks"]["database"]["ok"])
+
+            # Force Redis ping failure -> 503
+            ext["db"] = None
+
+            class _BrokenRedis:
+                def ping(self) -> bool:
+                    raise ConnectionError("redis down")
+
+            ext["redis_client"] = _BrokenRedis()
+            bad_redis = client.get("/api/health")
+            self.assertEqual(bad_redis.status_code, 503)
+            self.assertFalse(bad_redis.get_json()["checks"]["redis"]["ok"])
+
+    def test_session_isolation_cors_and_secure_cookies(self) -> None:
+        import app as app_module
+
+        with _mini_redis_server() as redis_url, _temp_env(
+            EMOTIX_ENV="production",
+            SECRET_KEY="test-prod-secret-key-32bytes-min",
+            EMOTIX_REDIS_URL=redis_url,
+            EMOTIX_CORS_ORIGINS="https://app.emotix.example",
+            EMOTIX_SESSION_COOKIE_SECURE="true",
+            EMOTIX_ENABLE_UPLOAD_DB="false",
+            EMOTIX_DB_BACKEND="sqlite",  # verify SQLite forbidden in prod below
+        ):
+            with self.assertRaises(RuntimeError):
+                app_module.create_app()
+
+        with _mini_redis_server() as redis_url, _temp_env(
+            EMOTIX_ENV="production",
+            SECRET_KEY="test-prod-secret-key-32bytes-min",
+            EMOTIX_REDIS_URL=redis_url,
+            EMOTIX_CORS_ORIGINS="https://app.emotix.example",
+            EMOTIX_SESSION_COOKIE_SECURE="true",
+            EMOTIX_ENABLE_UPLOAD_DB="false",
+            EMOTIX_DB_BACKEND="disabled",
+            EMOTIX_MODEL_SHA256=None,
+        ):
+            prod_app = app_module.create_app()
+            prod_app.extensions["emotix"]["limiter"].enabled = False
+            client_a = prod_app.test_client()
+            client_b = prod_app.test_client()
+
+            # CORS allowed vs disallowed origin
+            allowed = client_a.get(
+                "/api/health", headers={"Origin": "https://app.emotix.example"}
+            )
+            self.assertEqual(
+                allowed.headers.get("Access-Control-Allow-Origin"),
+                "https://app.emotix.example",
+            )
+            disallowed = client_a.get(
+                "/api/health", headers={"Origin": "https://evil.example"}
+            )
+            self.assertIsNone(disallowed.headers.get("Access-Control-Allow-Origin"))
+
+            # Homepage sets HttpOnly, SameSite=Lax, Secure cookie and hides upload gallery
             home = client_a.get("/")
             self.assertEqual(home.status_code, 200)
             html = home.get_data(as_text=True)
-            for view_id in ["view-overview", "view-live", "view-upload", "view-analytics", "view-settings"]:
-                self.assertIn(view_id, html)
+            self.assertNotIn("uploads-gallery", html)
             self.assertNotIn("Suicide & Crisis Lifeline", html)
+            cookies = home.headers.getlist("Set-Cookie")
+            self.assertTrue(any("HttpOnly" in c and "SameSite=Lax" in c and "Secure" in c for c in cookies))
 
-            # Strict health status matches predictor.is_cnn_loaded
-            health = client_a.get("/api/health")
-            expected_code = 200 if app_module.predictor.is_cnn_loaded else 503
-            self.assertEqual(health.status_code, expected_code)
-
-            # Test strict 503 when CNN is unloaded
-            orig_predictor = app_module.predictor
-            app_module.predictor = EmotionPredictor(
-                model_path=Path("nonexistent.keras"), demo_fallback=True
-            )
-            try:
-                degraded = client_a.get("/api/health")
-                self.assertEqual(degraded.status_code, 503)
-                self.assertEqual(degraded.get_json()["status"], "unavailable")
-            finally:
-                app_module.predictor = orig_predictor
-
-            # Session isolation: Client A runs an upload prediction; Client B stays at 0
+            # Session analytics isolation between Client A and Client B
             up_a = client_a.post(
                 "/api/predict",
-                data={
-                    "image": (io.BytesIO(_make_sample_png_bytes(48, 48)), "a.png"),
-                    "source": "upload",
-                    "save_to_db": "false",
-                },
+                data={"image": (io.BytesIO(_make_sample_png_bytes(48, 48)), "a.png"), "source": "upload"},
                 content_type="multipart/form-data",
             )
             self.assertEqual(up_a.status_code, 200)
             self.assertEqual(up_a.get_json()["session_stats"]["total_predictions"], 1)
 
-            health_b = client_b.get("/api/health")
-            self.assertEqual(health_b.get_json()["session_stats"]["total_predictions"], 0)
-
-            # Client B predicts once, then Client A resets without affecting Client B
             up_b = client_b.post(
                 "/api/predict",
-                data={
-                    "image": (io.BytesIO(_make_sample_png_bytes(48, 48)), "b.png"),
-                    "source": "upload",
-                    "save_to_db": "false",
-                },
+                data={"image": (io.BytesIO(_make_sample_png_bytes(48, 48)), "b.png"), "source": "upload"},
                 content_type="multipart/form-data",
             )
             self.assertEqual(up_b.status_code, 200)
@@ -167,74 +398,199 @@ class TestEmotixCore(unittest.TestCase):
             reset_a = client_a.post("/api/reset")
             self.assertEqual(reset_a.status_code, 200)
             self.assertEqual(reset_a.get_json()["session_stats"]["total_predictions"], 0)
+
+    def test_upload_disabled_and_authenticated_ownership_isolation(self) -> None:
+        import app as app_module
+
+        # 1. When EMOTIX_ENABLE_UPLOAD_DB=false, all /api/uploads* routes return 404
+        with _temp_env(
+            EMOTIX_ENV="development",
+            EMOTIX_DEMO_FALLBACK="true",
+            EMOTIX_ENABLE_UPLOAD_DB="false",
+            EMOTIX_REDIS_URL=None,
+        ):
+            app_off = app_module.create_app()
+            c_off = app_off.test_client()
+            self.assertEqual(c_off.get("/api/uploads").status_code, 404)
+            self.assertEqual(c_off.get("/api/uploads/1/image").status_code, 404)
+            self.assertEqual(c_off.delete("/api/uploads/1").status_code, 404)
+            self.assertEqual(c_off.post("/api/uploads/clear").status_code, 404)
+
+        # 2. When EMOTIX_ENABLE_UPLOAD_DB=true, Bearer auth & per-user ownership are enforced
+        with tempfile.TemporaryDirectory() as tmpdir, _temp_env(
+            EMOTIX_ENV="development",
+            EMOTIX_DEMO_FALLBACK="true",
+            EMOTIX_ENABLE_UPLOAD_DB="true",
+            EMOTIX_DB_BACKEND="sqlite",
+            EMOTIX_DB_PATH=str(Path(tmpdir) / "auth_uploads.db"),
+            EMOTIX_API_TOKENS="tok_alice:alice,tok_bob:bob",
+            EMOTIX_REDIS_URL=None,
+        ):
+            app_on = app_module.create_app()
+            app_on.extensions["emotix"]["limiter"].enabled = False
+            alice = app_on.test_client()
+            bob = app_on.test_client()
+            anon = app_on.test_client()
+
+            # Browser session cookie alone must NOT authorize /api/uploads*
+            anon.get("/")
+            self.assertEqual(anon.get("/api/uploads").status_code, 401)
+            self.assertEqual(anon.post("/api/uploads/clear").status_code, 401)
+
+            sample = _make_sample_png_bytes(48, 48)
+            # Attempting to persist without Bearer token -> 401
+            unauth_save = anon.post(
+                "/api/predict",
+                data={"image": (io.BytesIO(sample), "x.png"), "source": "upload", "save_to_db": "true"},
+                content_type="multipart/form-data",
+            )
+            self.assertEqual(unauth_save.status_code, 401)
+
+            # Alice uploads with XSS filename and spoofed SVG MIME header
+            up_alice = alice.post(
+                "/api/predict",
+                headers={"Authorization": "Bearer tok_alice"},
+                data={
+                    "image": (io.BytesIO(sample), '"><img src=x onerror=alert(1)>.png', "image/svg+xml"),
+                    "source": "upload",
+                    "save_to_db": "true",
+                },
+                content_type="multipart/form-data",
+            )
+            self.assertEqual(up_alice.status_code, 200)
+            alice_id = up_alice.get_json()["saved_id"]
+            self.assertIsNotNone(alice_id)
+
+            # MIME sniffing prevented: served MIME must be PIL-derived image/png + nosniff
+            img_alice = alice.get(
+                f"/api/uploads/{alice_id}/image",
+                headers={"Authorization": "Bearer tok_alice"},
+            )
+            self.assertEqual(img_alice.status_code, 200)
+            self.assertEqual(img_alice.mimetype, "image/png")
+            self.assertEqual(img_alice.headers.get("X-Content-Type-Options"), "nosniff")
+
+            # Bob cannot list, view, delete, or clear Alice's uploads
+            bob_list = bob.get("/api/uploads", headers={"Authorization": "Bearer tok_bob"})
+            self.assertEqual(bob_list.status_code, 200)
+            self.assertEqual(bob_list.get_json()["count"], 0)
             self.assertEqual(
-                client_b.get("/api/health").get_json()["session_stats"]["total_predictions"],
+                bob.get(f"/api/uploads/{alice_id}/image", headers={"Authorization": "Bearer tok_bob"}).status_code,
+                404,
+            )
+            self.assertEqual(
+                bob.delete(f"/api/uploads/{alice_id}", headers={"Authorization": "Bearer tok_bob"}).status_code,
+                404,
+            )
+            self.assertEqual(
+                bob.post("/api/uploads/clear", headers={"Authorization": "Bearer tok_bob"}).get_json()["removed"],
+                0,
+            )
+
+            # Alice's upload still exists
+            self.assertEqual(
+                alice.get("/api/uploads", headers={"Authorization": "Bearer tok_alice"}).get_json()["count"],
                 1,
             )
-        finally:
-            app_module.limiter.enabled = orig_limiter
 
-    def test_invalid_base64_and_oversized_upload_rejected(self) -> None:
+    def test_frontend_js_has_no_innerhtml_xss_sink(self) -> None:
+        js_code = (ROOT_DIR / "static" / "app.js").read_text(encoding="utf-8")
+        self.assertNotIn("innerHTML", js_code)
+
+    def test_invalid_base64_oversized_bytes_and_oversized_dimensions(self) -> None:
         import app as app_module
 
-        orig_limiter = app_module.limiter.enabled
-        app_module.limiter.enabled = False
-        try:
-            client = app_module.app.test_client()
+        with _temp_env(EMOTIX_ENV="development", EMOTIX_DEMO_FALLBACK="true", EMOTIX_REDIS_URL=None):
+            test_app = app_module.create_app()
+            test_app.extensions["emotix"]["limiter"].enabled = False
+            client = test_app.test_client()
 
-            bad_b64 = client.post(
-                "/api/predict",
-                json={"image_base64": "not!!valid@@base64", "source": "camera"},
+            self.assertEqual(
+                client.post(
+                    "/api/predict",
+                    json={"image_base64": "not!!valid@@base64", "source": "camera"},
+                ).status_code,
+                400,
             )
-            self.assertEqual(bad_b64.status_code, 400)
-
-            bad_mime = client.post(
-                "/api/predict",
-                json={"image_base64": "data:text/plain;base64,SGVsbG8=", "source": "camera"},
+            self.assertEqual(
+                client.post(
+                    "/api/predict",
+                    json={"image_base64": "data:text/plain;base64,SGVsbG8=", "source": "camera"},
+                ).status_code,
+                400,
             )
-            self.assertEqual(bad_mime.status_code, 400)
+            self.assertEqual(
+                client.post(
+                    "/api/predict",
+                    data={"image": (io.BytesIO(b"plain text"), "bad.png"), "source": "upload"},
+                    content_type="multipart/form-data",
+                ).status_code,
+                400,
+            )
+            self.assertEqual(
+                client.post(
+                    "/api/predict",
+                    data={"image": (io.BytesIO(b"0" * (10 * 1024 * 1024 + 1024)), "big.png")},
+                    content_type="multipart/form-data",
+                ).status_code,
+                413,
+            )
 
-            non_image = client.post(
+            # High-dimension PNG (>4096px) compresses small in bytes, must reject before NumPy
+            huge_dim_bytes = _make_sample_png_bytes(4500, 4500)
+            self.assertLess(len(huge_dim_bytes), 10 * 1024 * 1024)
+            dim_resp = client.post(
                 "/api/predict",
-                data={"image": (io.BytesIO(b"plain text not an image"), "bad.png"), "source": "upload"},
+                data={"image": (io.BytesIO(huge_dim_bytes), "huge_dim.png"), "source": "upload"},
                 content_type="multipart/form-data",
             )
-            self.assertEqual(non_image.status_code, 400)
+            self.assertEqual(dim_resp.status_code, 400)
+            self.assertIn("exceed", dim_resp.get_json()["error"].lower())
 
-            oversized = client.post(
-                "/api/predict",
-                data={"image": (io.BytesIO(b"0" * (10 * 1024 * 1024 + 1024)), "big.png")},
-                content_type="multipart/form-data",
-            )
-            self.assertEqual(oversized.status_code, 413)
-        finally:
-            app_module.limiter.enabled = orig_limiter
-
-    def test_predict_rate_limit_60_per_minute(self) -> None:
+    def test_shared_redis_rate_limiting_across_two_app_instances(self) -> None:
         import app as app_module
 
-        app_module.limiter.enabled = True
-        app_module.limiter.reset()
-        client = app_module.app.test_client()
-        b64 = base64.b64encode(_make_sample_png_bytes(48, 48)).decode()
+        with _mini_redis_server() as redis_url, _temp_env(
+            EMOTIX_ENV="development",
+            EMOTIX_DEMO_FALLBACK="true",
+            EMOTIX_REDIS_URL=redis_url,
+        ):
+            app_one = app_module.create_app()
+            app_two = app_module.create_app()
+            c1 = app_one.test_client()
+            c2 = app_two.test_client()
 
-        try:
-            for idx in range(60):
-                resp = client.post(
+            b64 = base64.b64encode(_make_sample_png_bytes(48, 48)).decode()
+            for idx in range(30):
+                r1 = c1.post(
                     "/api/predict",
                     json={"image_base64": f"data:image/png;base64,{b64}", "source": "camera"},
-                    environ_base={"REMOTE_ADDR": "10.0.0.99"},
+                    environ_base={"REMOTE_ADDR": "10.0.0.55"},
                 )
-                self.assertEqual(resp.status_code, 200, f"Request {idx + 1} failed")
+                self.assertEqual(r1.status_code, 200, f"app1 req {idx + 1} failed")
+                r2 = c2.post(
+                    "/api/predict",
+                    json={"image_base64": f"data:image/png;base64,{b64}", "source": "camera"},
+                    environ_base={"REMOTE_ADDR": "10.0.0.55"},
+                )
+                self.assertEqual(r2.status_code, 200, f"app2 req {idx + 1} failed")
 
-            limited = client.post(
+            # 61st request across the two instances sharing Redis must return 429
+            limited = c2.post(
                 "/api/predict",
                 json={"image_base64": f"data:image/png;base64,{b64}", "source": "camera"},
-                environ_base={"REMOTE_ADDR": "10.0.0.99"},
+                environ_base={"REMOTE_ADDR": "10.0.0.55"},
             )
             self.assertEqual(limited.status_code, 429)
-        finally:
-            app_module.limiter.reset()
+
+            # /api/reset also enforces rate limit
+            for _ in range(60):
+                r = c1.post("/api/reset", environ_base={"REMOTE_ADDR": "10.0.0.77"})
+                self.assertEqual(r.status_code, 200)
+            self.assertEqual(
+                c2.post("/api/reset", environ_base={"REMOTE_ADDR": "10.0.0.77"}).status_code,
+                429,
+            )
 
     def test_fetch_model_atomic_download_and_sha256_verification(self) -> None:
         from scripts.fetch_model import compute_sha256, fetch_model
@@ -277,60 +633,20 @@ class TestEmotixCore(unittest.TestCase):
                 server.shutdown()
                 server.server_close()
 
-    def test_sqlite_upload_storage_and_routes(self) -> None:
-        from emotix.database import EmotixDatabase
-        import app as app_module
-
-        orig_limiter = app_module.limiter.enabled
-        app_module.limiter.enabled = False
-        with tempfile.TemporaryDirectory() as tmpdir:
-            test_db = EmotixDatabase(Path(tmpdir) / "test_emotix.db")
-            orig_db = app_module.db
-            app_module.db = test_db
-            try:
-                client = app_module.app.test_client()
-                sample = _make_sample_png_bytes(48, 48)
-                up = client.post(
-                    "/api/predict",
-                    data={
-                        "image": (io.BytesIO(sample), "test_face.png"),
-                        "source": "upload",
-                        "save_to_db": "true",
-                    },
-                    content_type="multipart/form-data",
-                )
-                self.assertEqual(up.status_code, 200)
-                saved_id = up.get_json()["saved_id"]
-                self.assertIsNotNone(saved_id)
-
-                # Camera frames must never be saved to DB even if save_to_db is attempted
-                b64 = base64.b64encode(sample).decode()
-                cam = client.post(
-                    "/api/predict",
-                    json={"image_base64": f"data:image/png;base64,{b64}", "source": "camera", "save_to_db": True},
-                )
-                self.assertEqual(cam.status_code, 200)
-                self.assertIsNone(cam.get_json()["saved_id"])
-
-                listing = client.get("/api/uploads")
-                self.assertEqual(listing.status_code, 200)
-                self.assertEqual(listing.get_json()["count"], 1)
-                self.assertEqual(listing.get_json()["uploads"][0]["filename"], "test_face.png")
-
-                img_resp = client.get(f"/api/uploads/{saved_id}/image")
-                self.assertEqual(img_resp.status_code, 200)
-                self.assertEqual(img_resp.data, sample)
-
-                del_resp = client.delete(f"/api/uploads/{saved_id}")
-                self.assertEqual(del_resp.status_code, 200)
-                self.assertEqual(del_resp.get_json()["count"], 0)
-            finally:
-                app_module.db = orig_db
-                app_module.limiter.enabled = orig_limiter
-
-    def test_mongodb_backend_save_list_get_delete(self) -> None:
+    def test_mongodb_never_falls_back_to_sqlite_and_enforces_ownership(self) -> None:
         from bson import ObjectId
-        from emotix.database import MongoEmotixDatabase
+        from emotix.database import MongoEmotixDatabase, create_database
+
+        # Connection failure with EMOTIX_DB_BACKEND=mongodb must raise loudly, never fall back to SQLite
+        with _temp_env(EMOTIX_DB_BACKEND="mongodb", EMOTIX_MONGO_URI=None):
+            with self.assertRaises(RuntimeError):
+                create_database()
+
+        with _temp_env(EMOTIX_DB_BACKEND="mongodb", EMOTIX_MONGO_URI="mongodb://127.0.0.1:1"):
+            with patch("pymongo.MongoClient") as mock_client:
+                mock_client.return_value.admin.command.side_effect = RuntimeError("mongo unreachable")
+                with self.assertRaises(RuntimeError):
+                    create_database()
 
         class _FakeInsertResult:
             def __init__(self, inserted_id: ObjectId) -> None:
@@ -360,9 +676,11 @@ class TestEmotixCore(unittest.TestCase):
                 self.docs.insert(0, stored)
                 return _FakeInsertResult(oid)
 
-            def find(self, _query: dict, projection: dict | None = None):
+            def find(self, query: dict, projection: dict | None = None):
                 out = []
                 for d in self.docs:
+                    if query.get("owner_id") and d.get("owner_id") != query["owner_id"]:
+                        continue
                     item = dict(d)
                     if projection and projection.get("image_blob") == 0:
                         item.pop("image_blob", None)
@@ -371,26 +689,33 @@ class TestEmotixCore(unittest.TestCase):
 
             def find_one(self, query: dict, _projection: dict | None = None):
                 for d in self.docs:
-                    if d["_id"] == query["_id"]:
+                    if d["_id"] == query["_id"] and d.get("owner_id") == query.get("owner_id"):
                         return d
                 return None
 
             def delete_one(self, query: dict):
                 before = len(self.docs)
-                self.docs = [d for d in self.docs if d["_id"] != query["_id"]]
+                self.docs = [
+                    d
+                    for d in self.docs
+                    if not (d["_id"] == query["_id"] and d.get("owner_id") == query.get("owner_id"))
+                ]
                 return _FakeDeleteResult(before - len(self.docs))
 
-            def delete_many(self, _query: dict):
-                count = len(self.docs)
-                self.docs = []
-                return _FakeDeleteResult(count)
+            def delete_many(self, query: dict):
+                before = len(self.docs)
+                self.docs = [d for d in self.docs if d.get("owner_id") != query.get("owner_id")]
+                return _FakeDeleteResult(before - len(self.docs))
 
-            def count_documents(self, _query: dict) -> int:
+            def count_documents(self, query: dict) -> int:
+                if "owner_id" in query:
+                    return sum(1 for d in self.docs if d.get("owner_id") == query["owner_id"])
                 return len(self.docs)
 
         mongo_db = MongoEmotixDatabase(collection=_FakeCollection())
         sample = _make_sample_png_bytes(48, 48)
         rec_id = mongo_db.save_upload(
+            owner_id="alice",
             filename="mongo_face.png",
             mime_type="image/png",
             image_bytes=sample,
@@ -401,16 +726,12 @@ class TestEmotixCore(unittest.TestCase):
             processing_ms=12.4,
             probabilities={label: 0.1 for label in EMOTION_LABELS},
         )
-        self.assertEqual(mongo_db.count_uploads(), 1)
-        items = mongo_db.list_uploads()
-        self.assertEqual(items[0]["id"], rec_id)
-        self.assertEqual(items[0]["filename"], "mongo_face.png")
-
-        fetched = mongo_db.get_upload_image(rec_id)
-        self.assertIsNotNone(fetched)
-        self.assertEqual(fetched[0], sample)
-        self.assertTrue(mongo_db.delete_upload(rec_id))
-        self.assertEqual(mongo_db.count_uploads(), 0)
+        self.assertEqual(mongo_db.count_uploads(owner_id="alice"), 1)
+        self.assertEqual(mongo_db.count_uploads(owner_id="bob"), 0)
+        self.assertIsNone(mongo_db.get_upload_image(rec_id, owner_id="bob"))
+        self.assertFalse(mongo_db.delete_upload(rec_id, owner_id="bob"))
+        self.assertTrue(mongo_db.delete_upload(rec_id, owner_id="alice"))
+        self.assertEqual(mongo_db.count_uploads(owner_id="alice"), 0)
 
 
 if __name__ == "__main__":

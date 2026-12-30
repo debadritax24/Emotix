@@ -448,9 +448,12 @@
       form.append("source", "upload");
       form.append("require_face", "false");
       const saveToggle = document.getElementById("pref-save-uploads");
-      form.append("save_to_db", saveToggle && !saveToggle.checked ? "false" : "true");
+      const apiToken = getApiToken();
+      const shouldSave = Boolean(saveToggle && saveToggle.checked && apiToken);
+      form.append("save_to_db", shouldSave ? "true" : "false");
 
-      const res = await fetch("/api/predict", { method: "POST", body: form });
+      const headers = apiToken ? { Authorization: `Bearer ${apiToken}` } : {};
+      const res = await fetch("/api/predict", { method: "POST", headers, body: form });
       const data = await res.json();
       if (!res.ok) {
         uploadError.textContent = data.error || "Image analysis failed.";
@@ -553,26 +556,49 @@
     document.getElementById("an-empty-msg").classList.toggle("hidden", total > 0);
     renderDonut(counts, total);
 
-    // Session tables
-    const rowsHtml = (stats.recent_sessions || []).length
-      ? stats.recent_sessions
-          .map(
-            (s) => `
-        <tr>
-          <td class="mono">${s.timestamp.replace("T", " ").replace("+00:00", "")}</td>
-          <td>${s.source}</td>
-          <td><strong>${s.expression}</strong></td>
-          <td class="mono">${(s.confidence * 100).toFixed(1)}%</td>
-          <td>${s.face_detected ? "Yes" : "No (full frame)"}</td>
-          <td class="mono">${s.mode}</td>
-          <td class="mono">${s.processing_ms} ms</td>
-        </tr>`
-          )
-          .join("")
-      : `<tr><td colspan="7" class="table-empty">No session history recorded yet.</td></tr>`;
+    // Session tables (safe DOM construction only)
+    const renderRows = (tbody) => {
+      tbody.textContent = "";
+      const sessions = stats.recent_sessions || [];
+      if (!sessions.length) {
+        const tr = document.createElement("tr");
+        const td = document.createElement("td");
+        td.colSpan = 7;
+        td.className = "table-empty";
+        td.textContent = "No session history recorded yet.";
+        tr.appendChild(td);
+        tbody.appendChild(tr);
+        return;
+      }
+      sessions.forEach((s) => {
+        const tr = document.createElement("tr");
+        const cells = [
+          { text: String(s.timestamp || "").replace("T", " ").replace("+00:00", ""), cls: "mono" },
+          { text: String(s.source || "") },
+          { text: String(s.expression || ""), bold: true },
+          { text: `${((s.confidence || 0) * 100).toFixed(1)}%`, cls: "mono" },
+          { text: s.face_detected ? "Yes" : "No (full frame)" },
+          { text: String(s.mode || ""), cls: "mono" },
+          { text: `${s.processing_ms ?? 0} ms`, cls: "mono" },
+        ];
+        cells.forEach((c) => {
+          const td = document.createElement("td");
+          if (c.cls) td.className = c.cls;
+          if (c.bold) {
+            const strong = document.createElement("strong");
+            strong.textContent = c.text;
+            td.appendChild(strong);
+          } else {
+            td.textContent = c.text;
+          }
+          tr.appendChild(td);
+        });
+        tbody.appendChild(tr);
+      });
+    };
 
-    document.getElementById("ov-recent-body").innerHTML = rowsHtml;
-    document.getElementById("an-log-body").innerHTML = rowsHtml;
+    renderRows(document.getElementById("ov-recent-body"));
+    renderRows(document.getElementById("an-log-body"));
   }
 
   function renderDonut(counts, total) {
@@ -581,8 +607,8 @@
     const radius = 56;
     const circumference = 2 * Math.PI * radius;
 
-    svg.innerHTML = "";
-    legend.innerHTML = "";
+    svg.textContent = "";
+    legend.textContent = "";
 
     const bgCircle = document.createElementNS("http://www.w3.org/2000/svg", "circle");
     bgCircle.setAttribute("cx", "80");
@@ -616,12 +642,23 @@
 
       const row = document.createElement("div");
       row.className = "legend-row";
-      row.innerHTML = `
-        <span class="legend-left">
-          <span class="legend-swatch" style="background:${color}"></span>
-          <span>${emo}</span>
-        </span>
-        <span class="mono">${val} (${total ? Math.round(frac * 100) : 0}%)</span>`;
+
+      const left = document.createElement("span");
+      left.className = "legend-left";
+      const swatch = document.createElement("span");
+      swatch.className = "legend-swatch";
+      swatch.style.background = color;
+      const nameSpan = document.createElement("span");
+      nameSpan.textContent = emo;
+      left.appendChild(swatch);
+      left.appendChild(nameSpan);
+
+      const right = document.createElement("span");
+      right.className = "mono";
+      right.textContent = `${val} (${total ? Math.round(frac * 100) : 0}%)`;
+
+      row.appendChild(left);
+      row.appendChild(right);
       legend.appendChild(row);
     });
 
@@ -687,46 +724,115 @@
 
   document.getElementById("btn-check-perm").addEventListener("click", checkCameraPermission);
 
-  // Stored Uploads (SQLite)
+  // Stored Uploads (only active when EMOTIX_ENABLE_UPLOAD_DB=true and authenticated)
+  function getApiToken() {
+    const input = document.getElementById("pref-api-token");
+    return input ? input.value.trim() : "";
+  }
+
+  function authHeaders() {
+    const tok = getApiToken();
+    return tok ? { Authorization: `Bearer ${tok}` } : {};
+  }
+
   async function refreshStoredUploads() {
     const gallery = document.getElementById("uploads-gallery");
     const countBadge = document.getElementById("db-upload-count");
     if (!gallery || !countBadge) return;
+    const tok = getApiToken();
+    if (!tok) {
+      countBadge.textContent = "Auth Required";
+      gallery.textContent = "";
+      const note = document.createElement("p");
+      note.className = "empty-note";
+      note.textContent = "Enter your API token in Settings to view or store your uploads.";
+      gallery.appendChild(note);
+      return;
+    }
+
     try {
-      const res = await fetch("/api/uploads?limit=24", { cache: "no-store" });
-      if (!res.ok) return;
-      const data = await res.json();
-      countBadge.textContent = `${data.count || 0} Stored`;
-      if (!data.uploads || !data.uploads.length) {
-        gallery.innerHTML =
-          '<p class="empty-note">No uploaded images stored in SQLite yet. Analyze an uploaded image to store it.</p>';
+      const res = await fetch("/api/uploads?limit=24", {
+        cache: "no-store",
+        headers: authHeaders(),
+      });
+      if (!res.ok) {
+        countBadge.textContent = res.status === 401 ? "Unauthorized" : "Disabled";
         return;
       }
-      gallery.innerHTML = data.uploads
-        .map(
-          (item) => `
-          <div class="upload-card">
-            <img class="upload-thumb" src="${item.image_url}" alt="${item.filename}" loading="lazy" />
-            <div class="upload-card-body">
-              <div class="upload-card-top">
-                <strong>${item.expression}</strong>
-                <span class="mono muted-text">${(item.confidence * 100).toFixed(1)}%</span>
-              </div>
-              <div class="upload-card-name" title="${item.filename}">${item.filename}</div>
-              <div class="muted-text mono">${item.created_at.replace("T", " ").replace("+00:00", "")}</div>
-              <div class="upload-card-actions">
-                <button class="btn btn-ghost btn-sm" type="button" data-del-upload="${item.id}">Delete</button>
-              </div>
-            </div>
-          </div>`
-        )
-        .join("");
+      const data = await res.json();
+      countBadge.textContent = `${data.count || 0} Stored`;
+      gallery.textContent = "";
 
-      gallery.querySelectorAll("[data-del-upload]").forEach((btn) => {
-        btn.addEventListener("click", async () => {
-          await fetch(`/api/uploads/${btn.dataset.delUpload}`, { method: "DELETE" });
+      if (!data.uploads || !data.uploads.length) {
+        const note = document.createElement("p");
+        note.className = "empty-note";
+        note.textContent = "No uploaded images stored for your account yet.";
+        gallery.appendChild(note);
+        return;
+      }
+
+      data.uploads.forEach((item) => {
+        const card = document.createElement("div");
+        card.className = "upload-card";
+
+        const img = document.createElement("img");
+        img.className = "upload-thumb";
+        img.alt = String(item.filename || "uploaded image");
+        img.loading = "lazy";
+        if (typeof item.image_url === "string" && item.image_url.startsWith("/api/uploads/")) {
+          fetch(item.image_url, { headers: authHeaders() })
+            .then((r) => (r.ok ? r.blob() : null))
+            .then((blob) => {
+              if (blob) img.src = URL.createObjectURL(blob);
+            })
+            .catch(() => {});
+        }
+
+        const body = document.createElement("div");
+        body.className = "upload-card-body";
+
+        const top = document.createElement("div");
+        top.className = "upload-card-top";
+        const exprEl = document.createElement("strong");
+        exprEl.textContent = String(item.expression || "");
+        const confEl = document.createElement("span");
+        confEl.className = "mono muted-text";
+        confEl.textContent = `${((item.confidence || 0) * 100).toFixed(1)}%`;
+        top.appendChild(exprEl);
+        top.appendChild(confEl);
+
+        const nameEl = document.createElement("div");
+        nameEl.className = "upload-card-name";
+        nameEl.title = String(item.filename || "");
+        nameEl.textContent = String(item.filename || "");
+
+        const timeEl = document.createElement("div");
+        timeEl.className = "muted-text mono";
+        timeEl.textContent = String(item.created_at || "").replace("T", " ").replace("+00:00", "");
+
+        const actions = document.createElement("div");
+        actions.className = "upload-card-actions";
+        const delBtn = document.createElement("button");
+        delBtn.className = "btn btn-ghost btn-sm";
+        delBtn.type = "button";
+        delBtn.textContent = "Delete";
+        delBtn.addEventListener("click", async () => {
+          await fetch(`/api/uploads/${encodeURIComponent(item.id)}`, {
+            method: "DELETE",
+            headers: authHeaders(),
+          });
           refreshStoredUploads();
         });
+        actions.appendChild(delBtn);
+
+        body.appendChild(top);
+        body.appendChild(nameEl);
+        body.appendChild(timeEl);
+        body.appendChild(actions);
+
+        card.appendChild(img);
+        card.appendChild(body);
+        gallery.appendChild(card);
       });
     } catch {
       // Ignore transient offline errors
@@ -734,13 +840,19 @@
   }
 
   async function clearStoredUploads() {
-    await fetch("/api/uploads/clear", { method: "POST" });
+    if (!getApiToken()) return;
+    await fetch("/api/uploads/clear", { method: "POST", headers: authHeaders() });
     refreshStoredUploads();
   }
 
-  document.getElementById("btn-refresh-uploads").addEventListener("click", refreshStoredUploads);
-  document.getElementById("btn-clear-uploads").addEventListener("click", clearStoredUploads);
-  document.getElementById("btn-set-clear-db").addEventListener("click", clearStoredUploads);
+  const btnRefreshUploads = document.getElementById("btn-refresh-uploads");
+  const btnClearUploads = document.getElementById("btn-clear-uploads");
+  const btnSetClearDb = document.getElementById("btn-set-clear-db");
+  const prefApiToken = document.getElementById("pref-api-token");
+  if (btnRefreshUploads) btnRefreshUploads.addEventListener("click", refreshStoredUploads);
+  if (btnClearUploads) btnClearUploads.addEventListener("click", clearStoredUploads);
+  if (btnSetClearDb) btnSetClearDb.addEventListener("click", clearStoredUploads);
+  if (prefApiToken) prefApiToken.addEventListener("change", refreshStoredUploads);
 
   // Boot
   const initialHash = window.location.hash.replace("#", "");

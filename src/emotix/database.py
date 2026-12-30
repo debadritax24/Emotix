@@ -1,4 +1,4 @@
-"""Database persistence layer supporting MongoDB and SQLite for uploaded images."""
+"""Database persistence layer supporting MongoDB and SQLite with per-user ownership."""
 
 from __future__ import annotations
 
@@ -24,7 +24,7 @@ class EmotixDatabase:
         self._init_schema()
 
     def _connect(self) -> sqlite3.Connection:
-        conn = sqlite3.connect(str(self.db_path))
+        conn = sqlite3.connect(str(self.db_path), timeout=5.0)
         conn.row_factory = sqlite3.Row
         return conn
 
@@ -34,6 +34,7 @@ class EmotixDatabase:
                 """
                 CREATE TABLE IF NOT EXISTS uploaded_analyses (
                     id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    owner_id TEXT NOT NULL DEFAULT '',
                     created_at TEXT NOT NULL,
                     filename TEXT NOT NULL,
                     mime_type TEXT NOT NULL,
@@ -47,11 +48,31 @@ class EmotixDatabase:
                 )
                 """
             )
+            cols = {
+                row["name"]
+                for row in conn.execute("PRAGMA table_info(uploaded_analyses)").fetchall()
+            }
+            if "owner_id" not in cols:
+                conn.execute(
+                    "ALTER TABLE uploaded_analyses ADD COLUMN owner_id TEXT NOT NULL DEFAULT ''"
+                )
+            conn.execute(
+                "CREATE INDEX IF NOT EXISTS idx_uploaded_owner ON uploaded_analyses(owner_id, id DESC)"
+            )
             conn.commit()
+
+    def ping(self) -> bool:
+        try:
+            with self._connect() as conn:
+                conn.execute("SELECT 1").fetchone()
+            return True
+        except Exception:
+            return False
 
     def save_upload(
         self,
         *,
+        owner_id: str,
         filename: str,
         mime_type: str,
         image_bytes: bytes,
@@ -62,19 +83,22 @@ class EmotixDatabase:
         processing_ms: float,
         probabilities: dict[str, float],
     ) -> str:
-        """Store an uploaded image and its predicted facial expression."""
+        """Store an uploaded image and its predicted facial expression for owner_id."""
+        if not owner_id:
+            raise ValueError("owner_id is required to save an upload.")
         created_at = datetime.now(timezone.utc).isoformat(timespec="seconds")
         with self._connect() as conn:
             cur = conn.execute(
                 """
                 INSERT INTO uploaded_analyses (
-                    created_at, filename, mime_type, image_blob,
+                    owner_id, created_at, filename, mime_type, image_blob,
                     expression, confidence, mode, face_detected,
                     processing_ms, probabilities_json
                 )
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
+                    owner_id,
                     created_at,
                     filename or "upload.jpg",
                     mime_type or "image/jpeg",
@@ -90,8 +114,10 @@ class EmotixDatabase:
             conn.commit()
             return str(cur.lastrowid)
 
-    def list_uploads(self, limit: int = 24) -> list[dict[str, Any]]:
-        """Return recent stored uploads (metadata only, newest first)."""
+    def list_uploads(self, *, owner_id: str, limit: int = 24) -> list[dict[str, Any]]:
+        """Return recent stored uploads owned by owner_id (metadata only)."""
+        if not owner_id:
+            return []
         with self._connect() as conn:
             rows = conn.execute(
                 """
@@ -100,10 +126,11 @@ class EmotixDatabase:
                        expression, confidence, mode, face_detected,
                        processing_ms, probabilities_json
                 FROM uploaded_analyses
+                WHERE owner_id = ?
                 ORDER BY id DESC
                 LIMIT ?
                 """,
-                (limit,),
+                (owner_id, limit),
             ).fetchall()
 
         items: list[dict[str, Any]] = []
@@ -127,46 +154,60 @@ class EmotixDatabase:
             )
         return items
 
-    def get_upload_image(self, record_id: str) -> tuple[bytes, str] | None:
-        """Retrieve raw image bytes and MIME type for a stored upload."""
+    def get_upload_image(self, record_id: str, *, owner_id: str) -> tuple[bytes, str] | None:
+        """Retrieve raw image bytes and MIME type only if owned by owner_id."""
+        if not owner_id:
+            return None
         try:
             pk = int(record_id)
         except ValueError:
             return None
         with self._connect() as conn:
             row = conn.execute(
-                "SELECT image_blob, mime_type FROM uploaded_analyses WHERE id = ?",
-                (pk,),
+                "SELECT image_blob, mime_type FROM uploaded_analyses WHERE id = ? AND owner_id = ?",
+                (pk, owner_id),
             ).fetchone()
         if row is None:
             return None
         return bytes(row["image_blob"]), str(row["mime_type"])
 
-    def delete_upload(self, record_id: str) -> bool:
-        """Delete a single stored upload by ID."""
+    def delete_upload(self, record_id: str, *, owner_id: str) -> bool:
+        """Delete a stored upload only if owned by owner_id."""
+        if not owner_id:
+            return False
         try:
             pk = int(record_id)
         except ValueError:
             return False
         with self._connect() as conn:
             cur = conn.execute(
-                "DELETE FROM uploaded_analyses WHERE id = ?",
-                (pk,),
+                "DELETE FROM uploaded_analyses WHERE id = ? AND owner_id = ?",
+                (pk, owner_id),
             )
             conn.commit()
             return cur.rowcount > 0
 
-    def clear_uploads(self) -> int:
-        """Delete all stored uploads and return the number of removed rows."""
+    def clear_uploads(self, *, owner_id: str) -> int:
+        """Delete all stored uploads owned by owner_id."""
+        if not owner_id:
+            return 0
         with self._connect() as conn:
-            cur = conn.execute("DELETE FROM uploaded_analyses")
+            cur = conn.execute(
+                "DELETE FROM uploaded_analyses WHERE owner_id = ?",
+                (owner_id,),
+            )
             conn.commit()
             return int(cur.rowcount)
 
-    def count_uploads(self) -> int:
-        """Return total number of stored uploads."""
+    def count_uploads(self, *, owner_id: str) -> int:
+        """Return total number of stored uploads owned by owner_id."""
+        if not owner_id:
+            return 0
         with self._connect() as conn:
-            row = conn.execute("SELECT COUNT(*) AS cnt FROM uploaded_analyses").fetchone()
+            row = conn.execute(
+                "SELECT COUNT(*) AS cnt FROM uploaded_analyses WHERE owner_id = ?",
+                (owner_id,),
+            ).fetchone()
         return int(row["cnt"]) if row else 0
 
 
@@ -183,19 +224,34 @@ class MongoEmotixDatabase:
     ) -> None:
         if collection is not None:
             self._collection = collection
+            self._client = None
             return
 
-        from pymongo import MongoClient
+        from pymongo import DESCENDING, MongoClient
 
-        uri = mongo_uri or os.getenv("EMOTIX_MONGO_URI", "mongodb://localhost:27017")
-        database_name = db_name or os.getenv("EMOTIX_MONGO_DB", "emotix")
+        uri = (mongo_uri or os.getenv("EMOTIX_MONGO_URI", "")).strip()
+        if not uri:
+            raise RuntimeError("EMOTIX_MONGO_URI must be set when using MongoDB backend.")
+        database_name = (db_name or os.getenv("EMOTIX_MONGO_DB", "emotix")).strip() or "emotix"
         self._client = MongoClient(uri, serverSelectionTimeoutMS=3000)
         self._client.admin.command("ping")
         self._collection = self._client[database_name]["uploaded_analyses"]
+        self._collection.create_index([("owner_id", 1), ("_id", DESCENDING)])
+
+    def ping(self) -> bool:
+        try:
+            if self._client is not None:
+                self._client.admin.command("ping")
+                return True
+            self._collection.count_documents({})
+            return True
+        except Exception:
+            return False
 
     def save_upload(
         self,
         *,
+        owner_id: str,
         filename: str,
         mime_type: str,
         image_bytes: bytes,
@@ -208,7 +264,10 @@ class MongoEmotixDatabase:
     ) -> str:
         from bson.binary import Binary
 
+        if not owner_id:
+            raise ValueError("owner_id is required to save an upload.")
         doc = {
+            "owner_id": owner_id,
             "created_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
             "filename": filename or "upload.jpg",
             "mime_type": mime_type or "image/jpeg",
@@ -224,9 +283,11 @@ class MongoEmotixDatabase:
         result = self._collection.insert_one(doc)
         return str(result.inserted_id)
 
-    def list_uploads(self, limit: int = 24) -> list[dict[str, Any]]:
+    def list_uploads(self, *, owner_id: str, limit: int = 24) -> list[dict[str, Any]]:
+        if not owner_id:
+            return []
         cursor = (
-            self._collection.find({}, {"image_blob": 0})
+            self._collection.find({"owner_id": owner_id}, {"image_blob": 0})
             .sort("_id", -1)
             .limit(limit)
         )
@@ -251,51 +312,65 @@ class MongoEmotixDatabase:
             )
         return items
 
-    def get_upload_image(self, record_id: str) -> tuple[bytes, str] | None:
+    def get_upload_image(self, record_id: str, *, owner_id: str) -> tuple[bytes, str] | None:
         from bson import ObjectId
 
+        if not owner_id:
+            return None
         try:
             oid = ObjectId(record_id)
         except Exception:
             return None
-        doc = self._collection.find_one({"_id": oid}, {"image_blob": 1, "mime_type": 1})
+        doc = self._collection.find_one(
+            {"_id": oid, "owner_id": owner_id},
+            {"image_blob": 1, "mime_type": 1},
+        )
         if doc is None:
             return None
         return bytes(doc["image_blob"]), str(doc["mime_type"])
 
-    def delete_upload(self, record_id: str) -> bool:
+    def delete_upload(self, record_id: str, *, owner_id: str) -> bool:
         from bson import ObjectId
 
+        if not owner_id:
+            return False
         try:
             oid = ObjectId(record_id)
         except Exception:
             return False
-        res = self._collection.delete_one({"_id": oid})
+        res = self._collection.delete_one({"_id": oid, "owner_id": owner_id})
         return res.deleted_count > 0
 
-    def clear_uploads(self) -> int:
-        res = self._collection.delete_many({})
+    def clear_uploads(self, *, owner_id: str) -> int:
+        if not owner_id:
+            return 0
+        res = self._collection.delete_many({"owner_id": owner_id})
         return int(res.deleted_count)
 
-    def count_uploads(self) -> int:
-        return int(self._collection.count_documents({}))
+    def count_uploads(self, *, owner_id: str) -> int:
+        if not owner_id:
+            return 0
+        return int(self._collection.count_documents({"owner_id": owner_id}))
 
 
 def create_database() -> EmotixDatabase | MongoEmotixDatabase:
-    """Select MongoDB when configured/reachable, or fall back to SQLite."""
-    backend = os.getenv("EMOTIX_DB_BACKEND", "auto").strip().lower()
-    mongo_uri = os.getenv("EMOTIX_MONGO_URI")
+    """Select MongoDB or SQLite strictly without silent fallback on failure."""
+    is_prod = os.getenv("EMOTIX_ENV", "").strip().lower() == "production"
+    default_backend = "mongodb" if is_prod else "auto"
+    backend = os.getenv("EMOTIX_DB_BACKEND", default_backend).strip().lower()
+    mongo_uri = os.getenv("EMOTIX_MONGO_URI", "").strip()
 
     if backend == "sqlite":
+        if is_prod:
+            raise RuntimeError("SQLite backend is not allowed in production mode.")
         return EmotixDatabase()
 
     if backend == "mongodb":
         return MongoEmotixDatabase(mongo_uri=mongo_uri)
 
-    # Auto mode: use MongoDB if EMOTIX_MONGO_URI is set or local mongod responds
-    if mongo_uri or backend == "auto":
-        try:
+    if backend == "auto":
+        if mongo_uri:
             return MongoEmotixDatabase(mongo_uri=mongo_uri)
-        except Exception:
-            return EmotixDatabase()
-    return EmotixDatabase()
+        return EmotixDatabase()
+
+    raise ValueError(f"Unsupported EMOTIX_DB_BACKEND value: {backend!r}")

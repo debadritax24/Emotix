@@ -75,14 +75,22 @@ class EmotionPredictor:
             return
 
         try:
+            import numpy as np
             import tensorflow as tf
 
             self._model = tf.keras.models.load_model(resolved_path)
             self.model_path = resolved_path
+            # Warm up graph once so first live frame has no tracing lag
+            dummy = np.zeros((1, *self.config.image_size, self.config.channels), dtype="float32")
+            self._model(dummy, training=False)
         except Exception:
             if not self.demo_fallback:
                 raise
             self._model = None
+
+    def _infer_batch(self, batch_tensor: Any) -> Any:
+        """Run low-overhead direct forward pass instead of Keras .predict()."""
+        return self._model(batch_tensor, training=False).numpy()
 
     def predict_frame_bgr(self, frame_bgr: Any) -> list[EmotionPrediction]:
         """Detect faces in an OpenCV BGR frame and predict emotions for each face."""
@@ -91,27 +99,30 @@ class EmotionPredictor:
             return []
 
         results: list[EmotionPrediction] = []
-        for region in faces:
-            if self.is_cnn_loaded:
-                tensor = self.preprocessor.prepare_face_array(frame_bgr, region)
-                raw_probs = self._model.predict(tensor, verbose=0)[0]
+        if self.is_cnn_loaded:
+            import numpy as np
+
+            tensors = [self.preprocessor.prepare_face_array(frame_bgr, r) for r in faces]
+            batch = np.concatenate(tensors, axis=0)
+            batch_probs = self._infer_batch(batch)
+            for region, raw_probs in zip(faces, batch_probs):
                 probs = {
                     label: float(raw_probs[idx])
                     for idx, label in enumerate(EMOTION_LABELS)
                 }
-                mode = "cnn-inference"
-            else:
-                cv2 = self.preprocessor._cv2
-                roi_bgr = frame_bgr[
-                    region.y : region.y + region.height,
-                    region.x : region.x + region.width,
-                ]
-                rgb = cv2.cvtColor(roi_bgr, cv2.COLOR_BGR2RGB)
-                pil_img = Image.fromarray(rgb)
-                probs = self._heuristic_probabilities(pil_img)
-                mode = "demo-heuristic"
+                results.append(self._build_prediction(probs, region, "cnn-inference"))
+            return results
 
-            results.append(self._build_prediction(probs, region, mode))
+        cv2 = self.preprocessor._cv2
+        for region in faces:
+            roi_bgr = frame_bgr[
+                region.y : region.y + region.height,
+                region.x : region.x + region.width,
+            ]
+            rgb = cv2.cvtColor(roi_bgr, cv2.COLOR_BGR2RGB)
+            pil_img = Image.fromarray(rgb)
+            probs = self._heuristic_probabilities(pil_img)
+            results.append(self._build_prediction(probs, region, "demo-heuristic"))
         return results
 
     def predict_image_bytes(
@@ -152,7 +163,7 @@ class EmotionPredictor:
             gray_48 = self.preprocessor.pil_to_grayscale_48x48(pil_image)
             arr = np.asarray(gray_48, dtype="float32") / 255.0
             tensor = np.expand_dims(np.expand_dims(arr, axis=-1), axis=0)
-            raw_probs = self._model.predict(tensor, verbose=0)[0]
+            raw_probs = self._infer_batch(tensor)[0]
             probs = {
                 label: float(raw_probs[idx])
                 for idx, label in enumerate(EMOTION_LABELS)

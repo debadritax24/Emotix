@@ -300,10 +300,12 @@
     if (!state.stream || !liveVideo.videoWidth || state.isPredictingLive) return;
     state.isPredictingLive = true;
     try {
-      liveCapture.width = liveVideo.videoWidth;
-      liveCapture.height = liveVideo.videoHeight;
-      liveCapture.getContext("2d").drawImage(liveVideo, 0, 0);
-      const image_base64 = liveCapture.toDataURL("image/jpeg", 0.85);
+      const maxW = 480;
+      const scale = liveVideo.videoWidth > maxW ? maxW / liveVideo.videoWidth : 1;
+      liveCapture.width = Math.round(liveVideo.videoWidth * scale);
+      liveCapture.height = Math.round(liveVideo.videoHeight * scale);
+      liveCapture.getContext("2d").drawImage(liveVideo, 0, 0, liveCapture.width, liveCapture.height);
+      const image_base64 = liveCapture.toDataURL("image/jpeg", 0.78);
 
       const res = await fetch("/api/predict", {
         method: "POST",
@@ -334,7 +336,12 @@
 
       liveNoFaceBanner.classList.add("hidden");
       const pred = data.prediction;
-      drawFaceOverlay(liveOverlay, liveVideo, pred.face, toggleLandmarks.checked);
+      drawFaceOverlay(
+        liveOverlay,
+        { videoWidth: liveCapture.width, videoHeight: liveCapture.height },
+        pred.face,
+        toggleLandmarks.checked
+      );
       renderLivePrediction(pred);
       if (data.session_stats) renderSessionStats(data.session_stats);
     } catch {
@@ -440,6 +447,8 @@
       form.append("image", state.uploadedFile);
       form.append("source", "upload");
       form.append("require_face", "false");
+      const saveToggle = document.getElementById("pref-save-uploads");
+      form.append("save_to_db", saveToggle && !saveToggle.checked ? "false" : "true");
 
       const res = await fetch("/api/predict", { method: "POST", body: form });
       const data = await res.json();
@@ -473,6 +482,7 @@
 
       updateOverviewPreview(pred, "Image Upload");
       if (data.session_stats) renderSessionStats(data.session_stats);
+      if (data.saved_id) refreshStoredUploads();
     } catch (err) {
       uploadError.textContent = `Request error: ${err.message}`;
       uploadError.classList.remove("hidden");
@@ -677,10 +687,66 @@
 
   document.getElementById("btn-check-perm").addEventListener("click", checkCameraPermission);
 
+  // Stored Uploads (SQLite)
+  async function refreshStoredUploads() {
+    const gallery = document.getElementById("uploads-gallery");
+    const countBadge = document.getElementById("db-upload-count");
+    if (!gallery || !countBadge) return;
+    try {
+      const res = await fetch("/api/uploads?limit=24", { cache: "no-store" });
+      if (!res.ok) return;
+      const data = await res.json();
+      countBadge.textContent = `${data.count || 0} Stored`;
+      if (!data.uploads || !data.uploads.length) {
+        gallery.innerHTML =
+          '<p class="empty-note">No uploaded images stored in SQLite yet. Analyze an uploaded image to store it.</p>';
+        return;
+      }
+      gallery.innerHTML = data.uploads
+        .map(
+          (item) => `
+          <div class="upload-card">
+            <img class="upload-thumb" src="${item.image_url}" alt="${item.filename}" loading="lazy" />
+            <div class="upload-card-body">
+              <div class="upload-card-top">
+                <strong>${item.expression}</strong>
+                <span class="mono muted-text">${(item.confidence * 100).toFixed(1)}%</span>
+              </div>
+              <div class="upload-card-name" title="${item.filename}">${item.filename}</div>
+              <div class="muted-text mono">${item.created_at.replace("T", " ").replace("+00:00", "")}</div>
+              <div class="upload-card-actions">
+                <button class="btn btn-ghost btn-sm" type="button" data-del-upload="${item.id}">Delete</button>
+              </div>
+            </div>
+          </div>`
+        )
+        .join("");
+
+      gallery.querySelectorAll("[data-del-upload]").forEach((btn) => {
+        btn.addEventListener("click", async () => {
+          await fetch(`/api/uploads/${btn.dataset.delUpload}`, { method: "DELETE" });
+          refreshStoredUploads();
+        });
+      });
+    } catch {
+      // Ignore transient offline errors
+    }
+  }
+
+  async function clearStoredUploads() {
+    await fetch("/api/uploads/clear", { method: "POST" });
+    refreshStoredUploads();
+  }
+
+  document.getElementById("btn-refresh-uploads").addEventListener("click", refreshStoredUploads);
+  document.getElementById("btn-clear-uploads").addEventListener("click", clearStoredUploads);
+  document.getElementById("btn-set-clear-db").addEventListener("click", clearStoredUploads);
+
   // Boot
   const initialHash = window.location.hash.replace("#", "");
   if (VIEW_META[initialHash]) switchView(initialHash);
   refreshHealth();
+  refreshStoredUploads();
   checkCameraPermission();
   setInterval(refreshHealth, 15000);
 })();

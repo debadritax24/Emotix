@@ -17,11 +17,12 @@ SRC_DIR = Path(__file__).resolve().parent / "src"
 if str(SRC_DIR) not in sys.path:
     sys.path.insert(0, str(SRC_DIR))
 
-from flask import Flask, jsonify, render_template, request
+from flask import Flask, Response, jsonify, render_template, request
 from flask_cors import CORS
 
 from emotix.actions import MoodSessionTracker
 from emotix.config import EMOTION_LABELS
+from emotix.database import create_database
 from emotix.predictor import EmotionPredictor
 
 app = Flask(__name__)
@@ -30,6 +31,7 @@ CORS(app)
 
 predictor = EmotionPredictor()
 tracker = MoodSessionTracker()
+db = create_database()
 
 
 class SessionAnalytics:
@@ -130,6 +132,8 @@ def _model_metadata() -> dict[str, Any]:
         "opencv_available": predictor.preprocessor.has_opencv,
         "labels": list(EMOTION_LABELS),
         "training_metrics": _load_training_metrics(),
+        "storage_backend": db.backend_name,
+        "stored_uploads_count": db.count_uploads(),
     }
 
 
@@ -164,16 +168,24 @@ def predict():
     image_bytes: bytes | None = None
     source = "upload"
     require_face = False
+    save_to_db = False
+    filename = "upload.jpg"
+    mime_type = "image/jpeg"
 
     if "image" in request.files:
-        image_bytes = request.files["image"].read()
+        uploaded = request.files["image"]
+        image_bytes = uploaded.read()
+        filename = uploaded.filename or "upload.jpg"
+        mime_type = uploaded.mimetype or "image/jpeg"
         source = request.form.get("source", "upload")
         require_face = request.form.get("require_face", "false").lower() == "true"
+        save_to_db = request.form.get("save_to_db", "true").lower() == "true" and source == "upload"
     elif request.is_json:
         payload = request.get_json(silent=True) or {}
         data_url = payload.get("image_base64", "")
         source = payload.get("source", "camera")
         require_face = bool(payload.get("require_face", False))
+        save_to_db = bool(payload.get("save_to_db", False)) and source == "upload"
         if data_url:
             encoded = data_url.split(",", 1)[-1]
             image_bytes = base64.b64decode(encoded)
@@ -209,6 +221,20 @@ def predict():
             }
         )
 
+    saved_id: str | None = None
+    if save_to_db:
+        saved_id = db.save_upload(
+            filename=filename,
+            mime_type=mime_type,
+            image_bytes=image_bytes,
+            expression=prediction.emotion,
+            confidence=prediction.confidence,
+            mode=prediction.mode,
+            face_detected=prediction.face_detected,
+            processing_ms=processing_ms,
+            probabilities=prediction.probabilities,
+        )
+
     actions = tracker.record(prediction.emotion, prediction.confidence)
     stats = session_analytics.record(
         emotion=prediction.emotion,
@@ -222,11 +248,52 @@ def predict():
         {
             "face_detected": prediction.face_detected,
             "processing_ms": processing_ms,
+            "saved_id": saved_id,
             "prediction": prediction.to_dict(),
             "actions": actions,
             "session_stats": stats,
         }
     )
+
+
+@app.get("/api/uploads")
+def list_uploads():
+    """List uploaded images stored in the active database."""
+    limit = min(max(int(request.args.get("limit", "24")), 1), 100)
+    items = db.list_uploads(limit=limit)
+    return jsonify(
+        {
+            "uploads": items,
+            "count": db.count_uploads(),
+            "storage_backend": db.backend_name,
+        }
+    )
+
+
+@app.get("/api/uploads/<string:record_id>/image")
+def get_upload_image(record_id: str):
+    """Serve raw image bytes for a stored upload."""
+    result = db.get_upload_image(record_id)
+    if result is None:
+        return jsonify({"error": "Upload not found"}), 404
+    raw_bytes, mime = result
+    return Response(raw_bytes, mimetype=mime)
+
+
+@app.delete("/api/uploads/<string:record_id>")
+def delete_upload(record_id: str):
+    """Delete a stored upload by ID."""
+    deleted = db.delete_upload(record_id)
+    if not deleted:
+        return jsonify({"error": "Upload not found"}), 404
+    return jsonify({"status": "deleted", "count": db.count_uploads()})
+
+
+@app.post("/api/uploads/clear")
+def clear_uploads():
+    """Delete all stored uploads from SQLite."""
+    removed = db.clear_uploads()
+    return jsonify({"status": "cleared", "removed": removed, "count": 0})
 
 
 @app.post("/api/reset")

@@ -30,6 +30,8 @@ class FacePreprocessor:
     def __init__(self, config: ModelConfig | None = None) -> None:
         self.config = config or ModelConfig()
         self._cascade: Any = None
+        self._cascades: list[tuple[Any, int]] = []
+        self._profile_cascade: Any = None
         self._cv2: Any = None
         self._init_opencv()
 
@@ -39,20 +41,32 @@ class FacePreprocessor:
 
             self._cv2 = cv2
             if hasattr(cv2, "CascadeClassifier") and hasattr(cv2, "data"):
-                cascade_path = cv2.data.haarcascades + "haarcascade_frontalface_default.xml"
-                cascade = cv2.CascadeClassifier(cascade_path)
-                if not cascade.empty():
-                    self._cascade = cascade
+                base = cv2.data.haarcascades
+                for fname, min_neighbors in (
+                    ("haarcascade_frontalface_default.xml", 4),
+                    ("haarcascade_frontalface_alt2.xml", 3),
+                ):
+                    c = cv2.CascadeClassifier(base + fname)
+                    if not c.empty():
+                        self._cascades.append((c, min_neighbors))
+                if self._cascades:
+                    self._cascade = self._cascades[0][0]
+
+                prof = cv2.CascadeClassifier(base + "haarcascade_profileface.xml")
+                if not prof.empty():
+                    self._profile_cascade = prof
         except Exception:
             self._cv2 = None
             self._cascade = None
+            self._cascades = []
+            self._profile_cascade = None
 
     @property
     def has_opencv(self) -> bool:
-        return self._cv2 is not None and self._cascade is not None
+        return self._cv2 is not None and len(self._cascades) > 0
 
     def detect_faces_bgr(self, frame_bgr: Any) -> list[FaceRegion]:
-        """Detect frontal faces in an OpenCV BGR frame."""
+        """Detect frontal and profile faces in an OpenCV BGR frame."""
         if not self.has_opencv or frame_bgr is None:
             return []
         h, w = frame_bgr.shape[:2]
@@ -62,21 +76,70 @@ class FacePreprocessor:
             return []
 
         cv2 = self._cv2
-        gray = cv2.cvtColor(frame_bgr, cv2.COLOR_BGR2GRAY)
-        gray = cv2.equalizeHist(gray)
-        min_dim = max(30, min(h, w) // 8)
-        try:
-            detections = self._cascade.detectMultiScale(
-                gray,
-                scaleFactor=1.15,
-                minNeighbors=5,
-                minSize=(min_dim, min_dim),
+        max_dim = max(h, w)
+        scale = 480.0 / max_dim if max_dim > 480 else 1.0
+        if scale < 1.0:
+            small = cv2.resize(
+                frame_bgr,
+                (max(64, int(w * scale)), max(64, int(h * scale))),
+                interpolation=cv2.INTER_AREA,
             )
-        except cv2.error:
-            return []
+        else:
+            small = frame_bgr
 
+        sh, sw = small.shape[:2]
+        gray = cv2.cvtColor(small, cv2.COLOR_BGR2GRAY)
+        clahe = cv2.createCLAHE(clipLimit=2.0, tileGridSize=(8, 8))
+        gray = clahe.apply(gray)
+        min_dim = max(24, min(sh, sw) // 10)
+
+        detections: Any = ()
+        for cascade, min_neighbors in self._cascades:
+            try:
+                detections = cascade.detectMultiScale(
+                    gray,
+                    scaleFactor=1.1,
+                    minNeighbors=min_neighbors,
+                    minSize=(min_dim, min_dim),
+                )
+            except cv2.error:
+                detections = ()
+            if len(detections) > 0:
+                break
+
+        # Fallback to profile face detection (normal + horizontally flipped)
+        if len(detections) == 0 and self._profile_cascade is not None:
+            try:
+                detections = self._profile_cascade.detectMultiScale(
+                    gray,
+                    scaleFactor=1.1,
+                    minNeighbors=3,
+                    minSize=(min_dim, min_dim),
+                )
+                if len(detections) == 0:
+                    flipped = cv2.flip(gray, 1)
+                    f_det = self._profile_cascade.detectMultiScale(
+                        flipped,
+                        scaleFactor=1.1,
+                        minNeighbors=3,
+                        minSize=(min_dim, min_dim),
+                    )
+                    if len(f_det) > 0:
+                        detections = [
+                            (sw - int(x) - int(bw), int(y), int(bw), int(bh))
+                            for (x, y, bw, bh) in f_det
+                        ]
+            except cv2.error:
+                detections = ()
+
+        inv = 1.0 / scale
         return [
-            FaceRegion(int(x), int(y), int(bw), int(bh))
+            FaceRegion(
+                max(0, int(round(x * inv))),
+                max(0, int(round(y * inv))),
+                min(w, int(round(bw * inv))),
+                min(h, int(round(bh * inv))),
+            )
             for (x, y, bw, bh) in detections
         ]
 

@@ -131,6 +131,130 @@ class TestEmotixCore(unittest.TestCase):
         self.assertEqual(reset.status_code, 200)
         self.assertEqual(reset.get_json()["session_stats"]["total_predictions"], 0)
 
+    def test_sqlite_upload_storage_and_routes(self) -> None:
+        import tempfile
+        from emotix.database import EmotixDatabase
+        import app as app_module
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            test_db = EmotixDatabase(Path(tmpdir) / "test_emotix.db")
+            orig_db = app_module.db
+            app_module.db = test_db
+            try:
+                client = app_module.app.test_client()
+                sample = _make_sample_png_bytes(48, 48)
+                up = client.post(
+                    "/api/predict",
+                    data={
+                        "image": (io.BytesIO(sample), "test_face.png"),
+                        "source": "upload",
+                        "save_to_db": "true",
+                    },
+                    content_type="multipart/form-data",
+                )
+                self.assertEqual(up.status_code, 200)
+                saved_id = up.get_json()["saved_id"]
+                self.assertIsNotNone(saved_id)
+
+                listing = client.get("/api/uploads")
+                self.assertEqual(listing.status_code, 200)
+                self.assertEqual(listing.get_json()["count"], 1)
+                self.assertEqual(listing.get_json()["uploads"][0]["filename"], "test_face.png")
+
+                img_resp = client.get(f"/api/uploads/{saved_id}/image")
+                self.assertEqual(img_resp.status_code, 200)
+                self.assertEqual(img_resp.data, sample)
+
+                del_resp = client.delete(f"/api/uploads/{saved_id}")
+                self.assertEqual(del_resp.status_code, 200)
+                self.assertEqual(del_resp.get_json()["count"], 0)
+            finally:
+                app_module.db = orig_db
+
+    def test_mongodb_backend_save_list_get_delete(self) -> None:
+        from bson import ObjectId
+        from emotix.database import MongoEmotixDatabase
+
+        class _FakeInsertResult:
+            def __init__(self, inserted_id: ObjectId) -> None:
+                self.inserted_id = inserted_id
+
+        class _FakeDeleteResult:
+            def __init__(self, count: int) -> None:
+                self.deleted_count = count
+
+        class _FakeCursor:
+            def __init__(self, docs: list[dict]) -> None:
+                self._docs = docs
+
+            def sort(self, *_args, **_kwargs):
+                return self
+
+            def limit(self, n: int):
+                return self._docs[:n]
+
+        class _FakeCollection:
+            def __init__(self) -> None:
+                self.docs: list[dict] = []
+
+            def insert_one(self, doc: dict):
+                oid = ObjectId()
+                stored = {"_id": oid, **doc}
+                self.docs.insert(0, stored)
+                return _FakeInsertResult(oid)
+
+            def find(self, _query: dict, projection: dict | None = None):
+                out = []
+                for d in self.docs:
+                    item = dict(d)
+                    if projection and projection.get("image_blob") == 0:
+                        item.pop("image_blob", None)
+                    out.append(item)
+                return _FakeCursor(out)
+
+            def find_one(self, query: dict, _projection: dict | None = None):
+                for d in self.docs:
+                    if d["_id"] == query["_id"]:
+                        return d
+                return None
+
+            def delete_one(self, query: dict):
+                before = len(self.docs)
+                self.docs = [d for d in self.docs if d["_id"] != query["_id"]]
+                return _FakeDeleteResult(before - len(self.docs))
+
+            def delete_many(self, _query: dict):
+                count = len(self.docs)
+                self.docs = []
+                return _FakeDeleteResult(count)
+
+            def count_documents(self, _query: dict) -> int:
+                return len(self.docs)
+
+        mongo_db = MongoEmotixDatabase(collection=_FakeCollection())
+        sample = _make_sample_png_bytes(48, 48)
+        rec_id = mongo_db.save_upload(
+            filename="mongo_face.png",
+            mime_type="image/png",
+            image_bytes=sample,
+            expression="Happy",
+            confidence=0.91,
+            mode="cnn-inference",
+            face_detected=True,
+            processing_ms=12.4,
+            probabilities={label: 0.1 for label in EMOTION_LABELS},
+        )
+        self.assertEqual(mongo_db.count_uploads(), 1)
+        items = mongo_db.list_uploads()
+        self.assertEqual(items[0]["id"], rec_id)
+        self.assertEqual(items[0]["filename"], "mongo_face.png")
+
+        fetched = mongo_db.get_upload_image(rec_id)
+        self.assertIsNotNone(fetched)
+        self.assertEqual(fetched[0], sample)
+        self.assertTrue(mongo_db.delete_upload(rec_id))
+        self.assertEqual(mongo_db.count_uploads(), 0)
+
 
 if __name__ == "__main__":
     unittest.main()

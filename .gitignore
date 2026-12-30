@@ -17,6 +17,9 @@ env/
 # Datasets & Model Weights (large binaries)
 data/raw/
 data/processed/
+data/*.db
+*.sqlite
+*.sqlite3
 *.csv
 *.zip
 models/*.h5

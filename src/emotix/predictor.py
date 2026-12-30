@@ -48,8 +48,16 @@ class EmotionPredictor:
     ) -> None:
         self.config = config or ModelConfig()
         self.model_path = Path(model_path) if model_path else self.config.default_model_path
+        self.is_production = os.getenv("EMOTIX_ENV", "").strip().lower() == "production"
         if demo_fallback is None:
-            demo_fallback = os.getenv("EMOTIX_DEMO_FALLBACK", "true").lower() == "true"
+            if self.is_production:
+                demo_fallback = False
+            else:
+                demo_fallback = os.getenv("EMOTIX_DEMO_FALLBACK", "true").lower() == "true"
+        elif self.is_production and demo_fallback:
+            raise ValueError(
+                "EMOTIX_DEMO_FALLBACK cannot be enabled when EMOTIX_ENV=production."
+            )
         self.demo_fallback = demo_fallback
         self.preprocessor = FacePreprocessor(self.config)
         self._model: Any = None
@@ -69,8 +77,8 @@ class EmotionPredictor:
         if resolved_path is None:
             if not self.demo_fallback:
                 raise FileNotFoundError(
-                    f"Trained model not found at {self.model_path}. "
-                    "Train a model first or enable EMOTIX_DEMO_FALLBACK=true."
+                    f"Trained CNN model not found at {self.model_path}. "
+                    "Set EMOTIX_MODEL_URL/EMOTIX_MODEL_SHA256 or train a model first."
                 )
             return
 
@@ -83,10 +91,12 @@ class EmotionPredictor:
             # Warm up graph once so first live frame has no tracing lag
             dummy = np.zeros((1, *self.config.image_size, self.config.channels), dtype="float32")
             self._model(dummy, training=False)
-        except Exception:
-            if not self.demo_fallback:
-                raise
+        except Exception as exc:
             self._model = None
+            if not self.demo_fallback:
+                raise RuntimeError(
+                    f"Failed to load CNN model from {resolved_path}: {exc}"
+                ) from exc
 
     def _infer_batch(self, batch_tensor: Any) -> Any:
         """Run low-overhead direct forward pass instead of Keras .predict()."""

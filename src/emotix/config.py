@@ -40,8 +40,6 @@ EMOTION_EMOJIS: dict[str, str] = {
     "Neutral": "😐",
 }
 
-DISTRESS_EMOTIONS: frozenset[str] = frozenset({"Sad", "Fear", "Angry"})
-
 
 @dataclass(frozen=True)
 class ModelConfig:
@@ -62,8 +60,7 @@ class ModelConfig:
 
 @dataclass(frozen=True)
 class ActionConfig:
-    """Thresholds for downstream wellness alerts and mood recommendations."""
+    """Configuration for optional user-initiated expression features."""
 
-    distress_window_size: int = int(os.getenv("EMOTIX_DISTRESS_WINDOW", "10"))
-    distress_ratio_threshold: float = float(os.getenv("EMOTIX_DISTRESS_RATIO", "0.7"))
+    history_window_size: int = int(os.getenv("EMOTIX_HISTORY_WINDOW", "10"))
     min_confidence_for_action: float = 0.20

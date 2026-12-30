@@ -1,0 +1,48 @@
+# Git & CI
+.git/
+.github/
+.gitignore
+
+# Virtual environments
+.venv/
+venv/
+env/
+
+# Datasets & large local model artifacts
+data/raw/
+data/processed/
+data/*.db
+*.sqlite
+*.sqlite3
+*.csv
+*.zip
+models/*.keras
+models/*.h5
+models/*.onnx
+
+# Local secrets & environment files
+.env
+.env.local
+.env.*
+!.env.example
+
+# Caches, logs & build outputs
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+*.log
+logs/
+outputs/
+build/
+dist/
+*.egg-info/
+
+# Development-only docs, notebooks & tests
+docs/
+notebooks/
+tests/
+scripts/prepare_split.py
+.vscode/
+.idea/
+.DS_Store

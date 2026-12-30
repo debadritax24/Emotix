@@ -1,12 +1,12 @@
-"""Downstream AI application engine: mood-based music & mental-health wellness alerts."""
+"""Optional user-initiated expression features (safe visible-expression playlists)."""
 
 from __future__ import annotations
 
-from collections import deque
+from collections import Counter, deque
 from dataclasses import dataclass, field
 from typing import Any
 
-from emotix.config import ActionConfig, DISTRESS_EMOTIONS
+from emotix.config import ActionConfig
 
 MOOD_PLAYLISTS: dict[str, dict[str, Any]] = {
     "Happy": {
@@ -19,7 +19,7 @@ MOOD_PLAYLISTS: dict[str, dict[str, Any]] = {
         ],
     },
     "Sad": {
-        "vibe": "Warm, Comforting & Uplifting",
+        "vibe": "Warm Acoustic & Lo-Fi",
         "genre": "Acoustic / Lo-Fi Chill",
         "tracks": [
             {"title": "Here Comes the Sun", "artist": "The Beatles", "bpm": 129},
@@ -28,7 +28,7 @@ MOOD_PLAYLISTS: dict[str, dict[str, Any]] = {
         ],
     },
     "Angry": {
-        "vibe": "Grounding & De-escalation",
+        "vibe": "Classical & Deep Focus",
         "genre": "Ambient / Classical / Deep Focus",
         "tracks": [
             {"title": "Clair de Lune", "artist": "Claude Debussy", "bpm": 66},
@@ -37,7 +37,7 @@ MOOD_PLAYLISTS: dict[str, dict[str, Any]] = {
         ],
     },
     "Fear": {
-        "vibe": "Calming & Reassuring",
+        "vibe": "Soft Piano & Nature Ambient",
         "genre": "Soft Piano / Nature Ambient",
         "tracks": [
             {"title": "Gymnopédie No. 1", "artist": "Erik Satie", "bpm": 72},
@@ -55,7 +55,7 @@ MOOD_PLAYLISTS: dict[str, dict[str, Any]] = {
         ],
     },
     "Disgust": {
-        "vibe": "Reset & Refresh",
+        "vibe": "Instrumental & Jazz",
         "genre": "Instrumental / Jazz",
         "tracks": [
             {"title": "Take Five", "artist": "Dave Brubeck", "bpm": 174},
@@ -74,60 +74,36 @@ MOOD_PLAYLISTS: dict[str, dict[str, Any]] = {
     },
 }
 
-WELLNESS_SUPPORT_RESOURCES: dict[str, Any] = {
-    "title": "Supportive Wellness Check-In",
-    "message": (
-        "Emotix noticed sustained signs of emotional distress across recent frames. "
-        "You are not alone—consider taking a short breathing break or reaching out to someone you trust."
-    ),
-    "breathing_prompt": "Box Breathing: Inhale 4s -> Hold 4s -> Exhale 4s -> Hold 4s.",
-    "helplines": [
-        {"region": "US & Canada", "contact": "Call or text 988 (Suicide & Crisis Lifeline)"},
-        {"region": "India", "contact": "Kiran Helpline: 1800-599-0019 | Tele-MANAS: 14416"},
-        {"region": "UK", "contact": "Samaritans: 116 123"},
-        {"region": "International", "contact": "https://findahelpline.com/"},
-    ],
-}
-
 
 @dataclass
 class MoodSessionTracker:
-    """Tracks recent emotion predictions to drive music and wellness actions."""
+    """Tracks recent visible expression predictions for optional music suggestions.
+
+    Strictly avoids inferring psychological states or triggering crisis alerts.
+    """
 
     config: ActionConfig = field(default_factory=ActionConfig)
     _history: deque[str] = field(init=False)
 
     def __post_init__(self) -> None:
-        self._history = deque(maxlen=self.config.distress_window_size)
+        self._history = deque(maxlen=self.config.history_window_size)
 
     def record(self, emotion: str, confidence: float) -> dict[str, Any]:
-        """Record a prediction and return recommended music + wellness status."""
+        """Record a visible expression prediction and return music suggestions."""
         if confidence >= self.config.min_confidence_for_action:
             self._history.append(emotion)
-
-        distress_count = sum(1 for item in self._history if item in DISTRESS_EMOTIONS)
-        window_len = len(self._history)
-        distress_ratio = (distress_count / window_len) if window_len > 0 else 0.0
-        alert_triggered = (
-            window_len >= max(3, self.config.distress_window_size // 2)
-            and distress_ratio >= self.config.distress_ratio_threshold
-        )
 
         playlist = MOOD_PLAYLISTS.get(emotion, MOOD_PLAYLISTS["Neutral"])
         return {
             "recommended_music": playlist,
-            "wellness_monitor": {
-                "window_samples": window_len,
-                "window_capacity": self.config.distress_window_size,
-                "distress_count": distress_count,
-                "distress_ratio": round(distress_ratio, 3),
-                "threshold": self.config.distress_ratio_threshold,
-                "recent_emotions": list(self._history),
-                "alert_triggered": alert_triggered,
-                "support": WELLNESS_SUPPORT_RESOURCES if alert_triggered else None,
+            "expression_window": {
+                "window_samples": len(self._history),
+                "window_capacity": self.config.history_window_size,
+                "recent_expressions": list(self._history),
+                "expression_counts": dict(Counter(self._history)),
             },
         }
 
     def reset(self) -> None:
-        """Clear recorded session history."""
+        """Clear recorded session expression history."""
         self._history.clear()

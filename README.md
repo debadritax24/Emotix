@@ -85,7 +85,6 @@ Emotix/
 ├── docs/
 │   ├── ARCHITECTURE.md           # CNN layers, preprocessing & backend module design
 │   ├── DATASET_AND_TRAINING.md   # FER-2013 setup & training guide
-│   ├── PITCH.md                  # Demo walkthrough & scope overview
 │   ├── PRODUCTION_DEPLOYMENT.md  # Docker build, Render Blueprint & troubleshooting runbook
 │   └── assets/                   # Training curves & confusion matrix figures
 ├── notebooks/

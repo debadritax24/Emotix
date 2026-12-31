@@ -1,6 +1,6 @@
 # Project Memory (`MEMORY.md`)
 
-This file preserves architectural decisions, module conventions, model specifications, and operational context for the **Emotix** team and AI coding assistants.
+This file preserves architectural decisions, module conventions, model specifications, and operational context for **Emotix** maintenance and AI coding assistants.
 
 ---
 

@@ -41,6 +41,16 @@ EMOTION_EMOJIS: dict[str, str] = {
 }
 
 
+def _env_int(name: str, default: int, minimum: int = 1) -> int:
+    raw = os.getenv(name, "").strip()
+    if not raw:
+        return default
+    try:
+        return max(minimum, int(raw))
+    except ValueError:
+        return default
+
+
 @dataclass(frozen=True)
 class ModelConfig:
     """Hyperparameters and input specifications for the Emotix CNN."""
@@ -54,7 +64,7 @@ class ModelConfig:
     dropout_rate: float = 0.25
     dense_dropout_rate: float = 0.5
     default_model_path: Path = Path(
-        os.getenv("EMOTIX_MODEL_PATH", str(MODELS_DIR / "emotix_cnn.keras"))
+        os.getenv("EMOTIX_MODEL_PATH", "").strip() or str(MODELS_DIR / "emotix_cnn.keras")
     )
 
 
@@ -62,5 +72,5 @@ class ModelConfig:
 class ActionConfig:
     """Configuration for optional user-initiated expression features."""
 
-    history_window_size: int = int(os.getenv("EMOTIX_HISTORY_WINDOW", "10"))
+    history_window_size: int = _env_int("EMOTIX_HISTORY_WINDOW", 10, minimum=1)
     min_confidence_for_action: float = 0.20

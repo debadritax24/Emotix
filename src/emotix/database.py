@@ -5,6 +5,8 @@ from __future__ import annotations
 import json
 import os
 import sqlite3
+from collections.abc import Iterator
+from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -28,8 +30,22 @@ class EmotixDatabase:
         conn.row_factory = sqlite3.Row
         return conn
 
+    @contextmanager
+    def _session_conn(self) -> Iterator[sqlite3.Connection]:
+        """Open a SQLite connection that commits/rolls back and always closes."""
+        conn = self._connect()
+        try:
+            with conn:
+                yield conn
+        finally:
+            conn.close()
+
+    def close(self) -> None:
+        """No persistent pool held by SQLite backend; connections close per operation."""
+        return None
+
     def _init_schema(self) -> None:
-        with self._connect() as conn:
+        with self._session_conn() as conn:
             conn.execute(
                 """
                 CREATE TABLE IF NOT EXISTS uploaded_analyses (
@@ -59,11 +75,10 @@ class EmotixDatabase:
             conn.execute(
                 "CREATE INDEX IF NOT EXISTS idx_uploaded_owner ON uploaded_analyses(owner_id, id DESC)"
             )
-            conn.commit()
 
     def ping(self) -> bool:
         try:
-            with self._connect() as conn:
+            with self._session_conn() as conn:
                 conn.execute("SELECT 1").fetchone()
             return True
         except Exception:
@@ -87,7 +102,7 @@ class EmotixDatabase:
         if not owner_id:
             raise ValueError("owner_id is required to save an upload.")
         created_at = datetime.now(timezone.utc).isoformat(timespec="seconds")
-        with self._connect() as conn:
+        with self._session_conn() as conn:
             cur = conn.execute(
                 """
                 INSERT INTO uploaded_analyses (
@@ -111,14 +126,13 @@ class EmotixDatabase:
                     json.dumps(probabilities),
                 ),
             )
-            conn.commit()
             return str(cur.lastrowid)
 
     def list_uploads(self, *, owner_id: str, limit: int = 24) -> list[dict[str, Any]]:
         """Return recent stored uploads owned by owner_id (metadata only)."""
         if not owner_id:
             return []
-        with self._connect() as conn:
+        with self._session_conn() as conn:
             rows = conn.execute(
                 """
                 SELECT id, created_at, filename, mime_type,
@@ -162,7 +176,7 @@ class EmotixDatabase:
             pk = int(record_id)
         except ValueError:
             return None
-        with self._connect() as conn:
+        with self._session_conn() as conn:
             row = conn.execute(
                 "SELECT image_blob, mime_type FROM uploaded_analyses WHERE id = ? AND owner_id = ?",
                 (pk, owner_id),
@@ -179,31 +193,29 @@ class EmotixDatabase:
             pk = int(record_id)
         except ValueError:
             return False
-        with self._connect() as conn:
+        with self._session_conn() as conn:
             cur = conn.execute(
                 "DELETE FROM uploaded_analyses WHERE id = ? AND owner_id = ?",
                 (pk, owner_id),
             )
-            conn.commit()
             return cur.rowcount > 0
 
     def clear_uploads(self, *, owner_id: str) -> int:
         """Delete all stored uploads owned by owner_id."""
         if not owner_id:
             return 0
-        with self._connect() as conn:
+        with self._session_conn() as conn:
             cur = conn.execute(
                 "DELETE FROM uploaded_analyses WHERE owner_id = ?",
                 (owner_id,),
             )
-            conn.commit()
             return int(cur.rowcount)
 
     def count_uploads(self, *, owner_id: str) -> int:
         """Return total number of stored uploads owned by owner_id."""
         if not owner_id:
             return 0
-        with self._connect() as conn:
+        with self._session_conn() as conn:
             row = conn.execute(
                 "SELECT COUNT(*) AS cnt FROM uploaded_analyses WHERE owner_id = ?",
                 (owner_id,),
@@ -237,6 +249,10 @@ class MongoEmotixDatabase:
         self._client.admin.command("ping")
         self._collection = self._client[database_name]["uploaded_analyses"]
         self._collection.create_index([("owner_id", 1), ("_id", DESCENDING)])
+
+    def close(self) -> None:
+        if self._client is not None:
+            self._client.close()
 
     def ping(self) -> bool:
         try:

@@ -89,6 +89,14 @@
     }, 3200);
   }
 
+  async function parseJsonSafe(res) {
+    try {
+      return await res.json();
+    } catch {
+      return null;
+    }
+  }
+
   // Preferences persistence
   function loadPrefs() {
     try {
@@ -182,7 +190,8 @@
     try {
       const res = await fetch("/api/health", { cache: "no-store" });
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      const data = await res.json();
+      const data = await parseJsonSafe(res);
+      if (!data) throw new Error("Invalid health payload");
       state.lastHealth = data;
       systemDot.className = "status-dot online";
       systemStatusText.textContent = "System Online";
@@ -443,7 +452,8 @@
   }
 
   async function captureLiveFrame() {
-    if (!state.stream || !liveVideo.videoWidth || state.isPredictingLive) return;
+    const requestStream = state.stream;
+    if (!requestStream || !liveVideo.videoWidth || state.isPredictingLive) return;
     state.isPredictingLive = true;
     try {
       const maxW = 480;
@@ -462,8 +472,9 @@
           require_face: true,
         }),
       });
-      const data = await res.json();
-      if (!res.ok) {
+      if (state.stream !== requestStream) return;
+      const data = await parseJsonSafe(res);
+      if (!res.ok || !data) {
         setLiveBadge(res.status === 429 ? "Rate Limited" : "API Error", "is-warn");
         return;
       }
@@ -537,13 +548,7 @@
   });
   btnCamPause.addEventListener("click", togglePauseCamera);
   btnCamStop.addEventListener("click", stopCamera);
-  btnCamOnce.addEventListener("click", () => {
-    if (state.isPaused) {
-      captureLiveFrame();
-    } else {
-      captureLiveFrame();
-    }
-  });
+  btnCamOnce.addEventListener("click", captureLiveFrame);
   btnRetryCam.addEventListener("click", startCamera);
   prefInterval.addEventListener("change", () => {
     savePrefs();
@@ -645,6 +650,8 @@
     state.uploadedFile = null;
     state.lastUploadPrediction = null;
     uploadInput.value = "";
+    uploadPreview.onload = null;
+    uploadPreview.onerror = null;
     uploadPreview.removeAttribute("src");
     clearCanvas(uploadOverlay);
 
@@ -688,10 +695,10 @@
 
       const headers = apiToken ? { Authorization: `Bearer ${apiToken}` } : {};
       const res = await fetch("/api/predict", { method: "POST", headers, body: form });
-      const data = await res.json();
+      const data = await parseJsonSafe(res);
       if (state.uploadedFile !== requestFile) return;
-      if (!res.ok) {
-        uploadError.textContent = data.error || "Image analysis failed.";
+      if (!res.ok || !data) {
+        uploadError.textContent = (data && data.error) || `Image analysis failed (HTTP ${res.status}).`;
         uploadError.classList.remove("hidden");
         return;
       }
@@ -1099,8 +1106,8 @@
         showToast("Could not reset session data.", "error");
         return;
       }
-      const data = await res.json();
-      if (data.session_stats) {
+      const data = await parseJsonSafe(res);
+      if (data && data.session_stats) {
         renderSessionStats(data.session_stats);
         hydrateLatestFromHistory(data.session_stats);
       }
@@ -1204,7 +1211,8 @@
         countBadge.textContent = res.status === 401 ? "Unauthorized" : "Disabled";
         return;
       }
-      const data = await res.json();
+      const data = await parseJsonSafe(res);
+      if (!data) return;
       countBadge.textContent = `${data.count || 0} Stored`;
       gallery.textContent = "";
 
@@ -1266,10 +1274,14 @@
         delBtn.type = "button";
         delBtn.textContent = "Delete";
         delBtn.addEventListener("click", async () => {
-          await fetch(`/api/uploads/${encodeURIComponent(item.id)}`, {
+          const delRes = await fetch(`/api/uploads/${encodeURIComponent(item.id)}`, {
             method: "DELETE",
             headers: authHeaders(),
           });
+          if (!delRes.ok) {
+            showToast("Failed to delete uploaded item.", "error");
+            return;
+          }
           refreshStoredUploads();
         });
         actions.appendChild(delBtn);
@@ -1290,7 +1302,11 @@
 
   async function clearStoredUploads() {
     if (!getApiToken()) return;
-    await fetch("/api/uploads/clear", { method: "POST", headers: authHeaders() });
+    const res = await fetch("/api/uploads/clear", { method: "POST", headers: authHeaders() });
+    if (!res.ok) {
+      showToast("Failed to clear stored uploads.", "error");
+      return;
+    }
     refreshStoredUploads();
   }
 

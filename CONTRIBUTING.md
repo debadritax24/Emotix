@@ -1,7 +1,5 @@
 # Contributing to Emotix
 
-Thanks for contributing to **Emotix**!
-
 ## Development Workflow
 
 1. Create a virtual environment and install dependencies:
@@ -9,10 +7,13 @@ Thanks for contributing to **Emotix**!
    python3 -m venv .venv
    source .venv/bin/activate
    pip install -r requirements.txt
+   cp .env.example .env
    ```
-2. Run the unit test suite before and after your changes:
+2. Run the full verification checks before and after your changes:
    ```bash
-   PYTHONPATH=src python -m unittest discover -s tests -v
+   node --check static/app.js
+   python -m compileall -q app.py src scripts tests
+   pytest -v
    ```
-3. Keep `tensorflow` and `cv2` imports lazy inside functions/methods so core modules remain importable in lightweight environments.
-4. Update `MEMORY.md` whenever you change model hyperparameters, emotion labels, or API contracts.
+3. Keep heavy imports (`tensorflow`, `cv2`) lazy inside functions/methods so core modules remain fast to import in lightweight tooling and tests.
+4. Keep `MEMORY.md` and `README.md` aligned whenever you change model hyperparameters, emotion labels, or API contracts.

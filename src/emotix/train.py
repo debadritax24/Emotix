@@ -21,6 +21,11 @@ def train_model(
     initial_epoch: int | None = None,
 ) -> None:
     """Train or resume training the Emotix CNN on directory-structured FER-2013 images."""
+    if not train_dir.is_dir():
+        raise FileNotFoundError(f"Training directory not found: {train_dir}")
+    if not val_dir.is_dir():
+        raise FileNotFoundError(f"Validation directory not found: {val_dir}")
+
     import tensorflow as tf
     from tensorflow.keras import callbacks
     from tensorflow.keras.preprocessing.image import ImageDataGenerator
@@ -79,6 +84,10 @@ def train_model(
                     prev_best_val_acc = float(prev["best_val_accuracy"])
             except Exception:
                 pass
+        if start_epoch >= cfg.epochs:
+            raise ValueError(
+                f"Target --epochs ({cfg.epochs}) must exceed resume start_epoch ({start_epoch})."
+            )
         print(
             f"Resuming from {output_path} at epoch {start_epoch} "
             f"(previous best val_accuracy={prev_best_val_acc})"

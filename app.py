@@ -11,11 +11,13 @@ import time
 import uuid
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlparse
 
 from dotenv import load_dotenv
 
-# Load environment variables before importing application configuration
-load_dotenv()
+# Load local .env automatically outside pytest/test runs before configuring modules
+if not os.getenv("PYTEST_CURRENT_TEST") and os.getenv("EMOTIX_ENV", "").strip().lower() != "test":
+    load_dotenv()
 
 SRC_DIR = Path(__file__).resolve().parent / "src"
 if str(SRC_DIR) not in sys.path:
@@ -88,7 +90,7 @@ def create_app() -> Flask:
     flask_app.wsgi_app = ProxyFix(flask_app.wsgi_app, x_for=1, x_proto=1, x_host=1)  # type: ignore[method-assign]
 
     raw_origins = os.getenv("EMOTIX_CORS_ORIGINS", "").strip()
-    allowed_origins = [o.strip().rstrip("/") for o in raw_origins.split(",") if o.strip()]
+    allowed_origins = [o.strip().rstrip("/").lower() for o in raw_origins.split(",") if o.strip()]
     if allowed_origins:
         CORS(
             flask_app,
@@ -167,12 +169,26 @@ def create_app() -> Flask:
                 return user_id
         return None
 
+    def _parse_bool(value: Any, default: bool = False) -> bool:
+        if isinstance(value, bool):
+            return value
+        if isinstance(value, str):
+            norm = value.strip().lower()
+            if norm in {"true", "1", "yes", "on"}:
+                return True
+            if norm in {"false", "0", "no", "off", ""}:
+                return False
+        if isinstance(value, (int, float)):
+            return bool(value)
+        return default
+
     def _load_training_metrics(active_predictor: EmotionPredictor) -> dict[str, Any] | None:
         metrics_path = active_predictor.model_path.with_suffix(".metrics.json")
         if not metrics_path.exists():
             return None
         try:
-            return json.loads(metrics_path.read_text(encoding="utf-8"))
+            loaded = json.loads(metrics_path.read_text(encoding="utf-8"))
+            return loaded if isinstance(loaded, dict) else None
         except Exception:
             return None
 
@@ -202,13 +218,28 @@ def create_app() -> Flask:
         """Block untrusted cross-origin state-changing API requests before handlers run."""
         if request.method not in {"POST", "PUT", "PATCH", "DELETE"}:
             return None
-        origin = (request.headers.get("Origin") or "").strip().rstrip("/")
-        if not origin or not request.path.startswith("/api/"):
+        if not request.path.startswith("/api/"):
             return None
-        same_origin = request.host_url.rstrip("/")
-        if origin == same_origin or origin in allowed_origins:
-            return None
-        return jsonify({"error": "Cross-origin state-changing request rejected."}), 403
+
+        same_origin = request.host_url.rstrip("/").lower()
+        origin = (request.headers.get("Origin") or "").strip().rstrip("/").lower()
+        if origin:
+            if origin == same_origin or origin in allowed_origins:
+                return None
+            return jsonify({"error": "Cross-origin state-changing request rejected."}), 403
+
+        sec_fetch_site = (request.headers.get("Sec-Fetch-Site") or "").strip().lower()
+        if sec_fetch_site == "cross-site":
+            referer = (request.headers.get("Referer") or "").strip()
+            parsed_ref = urlparse(referer)
+            ref_origin = (
+                f"{parsed_ref.scheme}://{parsed_ref.netloc}".lower()
+                if parsed_ref.scheme and parsed_ref.netloc
+                else ""
+            )
+            if not ref_origin or (ref_origin != same_origin and ref_origin not in allowed_origins):
+                return jsonify({"error": "Cross-origin state-changing request rejected."}), 403
+        return None
 
     @flask_app.after_request
     def apply_security_headers(response: Response) -> Response:
@@ -328,10 +359,10 @@ def create_app() -> Flask:
                 if isinstance(raw_source, str) and raw_source in {"upload", "camera"}
                 else "camera"
             )
-            require_face = bool(payload.get("require_face", False))
+            require_face = _parse_bool(payload.get("require_face", False))
             save_to_db = (
                 ext["upload_db_enabled"]
-                and bool(payload.get("save_to_db", False))
+                and _parse_bool(payload.get("save_to_db", False))
                 and source == "upload"
             )
             if data_url:
@@ -520,15 +551,24 @@ def create_app() -> Flask:
     return flask_app
 
 
-app = create_app()
-_ext = app.extensions["emotix"]
-predictor = _ext["predictor"]
-limiter = _ext["limiter"]
-db = _ext["db"]
-session_store = _ext["session_store"]
+app: Flask | None = None
+predictor: Any = None
+limiter: Any = None
+db: Any = None
+session_store: Any = None
+
+if not os.getenv("PYTEST_CURRENT_TEST") and os.getenv("EMOTIX_ENV", "").strip().lower() != "test":
+    app = create_app()
+    _ext = app.extensions["emotix"]
+    predictor = _ext["predictor"]
+    limiter = _ext["limiter"]
+    db = _ext["db"]
+    session_store = _ext["session_store"]
 
 
 if __name__ == "__main__":
+    if app is None:
+        app = create_app()
     host = os.getenv("EMOTIX_HOST", "0.0.0.0")
     port = int(os.getenv("EMOTIX_PORT", "5000"))
     debug = os.getenv("EMOTIX_DEBUG", "false").lower() == "true"

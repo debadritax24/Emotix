@@ -1034,6 +1034,68 @@ class TestEmotixCore(unittest.TestCase):
             tensor = prep.prepare_face_array(frame, FaceRegion(x=100, y=100, width=10, height=10))
             self.assertEqual(tensor.shape, (1, 48, 48, 1))
 
+    def test_hardening_edge_cases_db_close_and_json_booleans(self) -> None:
+        import app as app_module
+        from emotix.config import _env_int
+        from emotix.database import EmotixDatabase
+        from emotix.train import train_model
+
+        # 1. _env_int handles blank or invalid strings safely
+        with _temp_env(EMOTIX_HISTORY_WINDOW="not_an_int"):
+            self.assertEqual(_env_int("EMOTIX_HISTORY_WINDOW", 10), 10)
+        with _temp_env(EMOTIX_HISTORY_WINDOW="0"):
+            self.assertEqual(_env_int("EMOTIX_HISTORY_WINDOW", 10, minimum=1), 1)
+
+        # 2. JSON string "false" for require_face must evaluate as False, not True
+        with tempfile.TemporaryDirectory() as tmpdir, _temp_env(
+            EMOTIX_ENV="development",
+            EMOTIX_DEMO_FALLBACK="true",
+            EMOTIX_ENABLE_UPLOAD_DB="false",
+            EMOTIX_DB_BACKEND="disabled",
+            EMOTIX_REDIS_URL=None,
+        ):
+            # Corrupt non-dict .metrics.json must not crash GET / or /api/health
+            corrupt_model = _make_dummy_keras_model(Path(tmpdir) / "corrupt.keras")
+            corrupt_model.with_suffix(".metrics.json").write_text("[]", encoding="utf-8")
+            with _temp_env(EMOTIX_MODEL_PATH=str(corrupt_model)):
+                test_app = app_module.create_app()
+                client = test_app.test_client()
+                self.assertEqual(client.get("/").status_code, 200)
+                health = client.get("/api/health")
+                self.assertEqual(health.status_code, 200)
+                self.assertIsNone(health.get_json()["training_metrics"])
+
+                b64 = base64.b64encode(_make_sample_png_bytes(120, 120)).decode()
+                res = client.post(
+                    "/api/predict",
+                    json={"image_base64": f"data:image/png;base64,{b64}", "require_face": "false"},
+                )
+                self.assertEqual(res.status_code, 200)
+                self.assertIsNotNone(res.get_json()["prediction"])
+
+                # Sec-Fetch-Site cross-site CSRF rejection without Origin
+                csrf_resp = client.post(
+                    "/api/reset",
+                    headers={"Sec-Fetch-Site": "cross-site", "Referer": "https://evil.example/x"},
+                )
+                self.assertEqual(csrf_resp.status_code, 403)
+
+            # 3. EmotixDatabase cleanly closes connections & supports close()
+            db_inst = EmotixDatabase(db_path=Path(tmpdir) / "conn_test.db")
+            self.assertTrue(db_inst.ping())
+            db_inst.close()
+
+            # 4. train_model fails fast when train_dir is missing
+            with self.assertRaises(FileNotFoundError):
+                train_model(
+                    train_dir=Path(tmpdir) / "missing_train",
+                    val_dir=Path(tmpdir),
+                    output_path=Path(tmpdir) / "out.keras",
+                    epochs=1,
+                    batch_size=8,
+                    learning_rate=1e-3,
+                )
+
 
 if __name__ == "__main__":
     unittest.main()

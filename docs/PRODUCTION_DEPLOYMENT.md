@@ -2,6 +2,8 @@
 
 This guide covers deploying **debadritax24/Emotix** (`Flask + TensorFlow/Keras + OpenCV Headless`) to **Render** using the included [Dockerfile](file:///home/debdritax24/Documents/Emotix/Dockerfile) and [render.yaml](file:///home/debdritax24/Documents/Emotix/render.yaml).
 
+**Live Deployment:** [https://emotix-tm0f.onrender.com/](https://emotix-tm0f.onrender.com/)
+
 ---
 
 ## 1. Host the Model Artifact & Compute SHA-256
@@ -80,8 +82,8 @@ Expected: `HTTP/1.1 200 OK` with `"status": "ok"` and `"cnn_loaded": true` (retu
 4. Fill in the manual secrets prompted by Render (`sync: false`):
    - `EMOTIX_MODEL_URL`
    - `EMOTIX_MODEL_SHA256`
-   - `EMOTIX_REDIS_URL` (create a Render Key Value / Redis instance in Singapore or supply an Upstash Redis URL)
-   - `EMOTIX_CORS_ORIGINS` (leave blank for same-origin, or set your custom frontend domain `https://your-domain.com`)
+   - `EMOTIX_CORS_ORIGINS` (leave blank for same-origin, or set `https://emotix-tm0f.onrender.com`)
+   - `EMOTIX_REDIS_URL` is automatically wired from the free `emotix-redis` Render Key Value instance in `render.yaml` (`fromService`).
 5. Trigger the deploy and watch build/startup logs to confirm `fetch_model.py` verifies the checksum and Gunicorn passes `/api/health`.
 
 > **Optional Upload Persistence**: Initial public deployment ships with `EMOTIX_ENABLE_UPLOAD_DB=false` and `EMOTIX_DB_BACKEND=disabled` (no MongoDB required). If you enable `EMOTIX_ENABLE_UPLOAD_DB=true` later, also set `EMOTIX_DB_BACKEND=mongodb`, `EMOTIX_MONGO_URI`, and `EMOTIX_API_TOKENS` (`token:user_id` pairs).
@@ -90,7 +92,7 @@ Expected: `HTTP/1.1 200 OK` with `"status": "ok"` and `"cnn_loaded": true` (retu
 
 ## 5. HTTPS, Webcam & Redis Notes
 
-- **HTTPS for Live Camera**: Browser `navigator.mediaDevices.getUserMedia()` is blocked on insecure HTTP origins. Render automatically provisions TLS on `https://<service>.onrender.com`, which enables Live Detection in production browsers.
+- **HTTPS for Live Camera**: Browser `navigator.mediaDevices.getUserMedia()` is blocked on insecure HTTP origins. Render automatically provisions TLS on `https://emotix-tm0f.onrender.com/`, which enables Live Detection in production browsers.
 - **Redis Rate Limiting**: `/api/predict` enforces `60 per minute` per client IP (`ProxyFix` honors `X-Forwarded-For`). Supply `EMOTIX_REDIS_URL` in production so limits persist across restarts rather than falling back to in-memory storage.
 - **Ephemeral Filesystem on Render**: Render's container filesystem resets on redeploys. Live camera frames are never written to disk; if you enable explicit image upload persistence, configure external MongoDB (`EMOTIX_MONGO_URI`).
 
@@ -103,7 +105,7 @@ Expected: `HTTP/1.1 200 OK` with `"status": "ok"` and `"cnn_loaded": true` (retu
   - Confirm `EMOTIX_MODEL_URL` returns `200 OK` without authentication and `EMOTIX_MODEL_SHA256` matches `sha256sum models/emotix_cnn.keras`.
 - **`413` on `/api/predict`**: Request exceeded the `10 MB` `MAX_CONTENT_LENGTH` limit.
 - **`429` on `/api/predict`**: Client exceeded `60 requests/minute`.
-- **OOM / Memory Pressure on Render**: Keep Gunicorn at `--workers 1 --threads 4`. [render.yaml](file:///home/debdritax24/Documents/Emotix/render.yaml) is configured with `plan: standard` (2 GB RAM) because TensorFlow + Keras + OpenCV typically consumes ~450–700 MB RSS, exceeding Render `starter` (512 MB).
+- **OOM / Memory Pressure on Render**: Keep Gunicorn at `--workers 1 --threads 4`. [render.yaml](file:///home/debdritax24/Documents/Emotix/render.yaml) sets `plan: free` (512 MB RAM) to keep the Blueprint at `$0/month`; if TensorFlow's runtime RSS causes memory restarts under load, upgrade the web service plan or move inference to a lighter runtime such as `tflite-runtime`.
 - **Rollback**:
   - **Code rollback**: In Render Dashboard → **Deploys**, select the previous healthy deploy and click **Rollback to this deploy**.
   - **Model rollback**: Update `EMOTIX_MODEL_URL` and `EMOTIX_MODEL_SHA256` to the previous release tag and trigger a manual restart/deploy.

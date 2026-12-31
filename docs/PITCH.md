@@ -13,8 +13,8 @@
 
 ## 3. 2-Minute Live Demo Flow
 
-1. Open the AI Vision Console (`/`).
-2. Start **Live Detection** (accepting the camera consent prompt) to show real-time face bounding boxes, optional landmark overlay, and 7-class confidence scores.
-3. Switch to **Image Analysis** to drag and drop a test image and inspect per-class probabilities and inference latency.
-4. Open **Analytics** to show real, non-fabricated session distribution charts and recent analysis logs.
-5. Click **Clear Session** / **Reset Session Data** to demonstrate instant per-session state reset.
+1. Open the EMOTIX Workbench ([https://emotix-tm0f.onrender.com/](https://emotix-tm0f.onrender.com/) or local `/`).
+2. Start **Image Analysis** to drag and drop (or paste) a portrait and inspect the Haar face ROI box, runner-up margin, latency, and ranked 7-class probabilities.
+3. Switch to **Live Detection** (accepting the camera consent prompt) to show real-time Haar face bounding boxes, Pause/Resume/Stop controls, and live confidence scores.
+4. Open **Analytics** to show real, non-fabricated session distribution charts, confidence progression, and recent analysis logs.
+5. Click **Reset Session** and confirm to demonstrate instant per-session state reset.

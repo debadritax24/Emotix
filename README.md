@@ -2,6 +2,9 @@
 
 Real-time visible facial-expression classification powered by a 4-block Convolutional Neural Network (CNN) trained on 48×48 grayscale FER-2013 facial images across 7 classes (`Angry`, `Disgust`, `Fear`, `Happy`, `Neutral`, `Sad`, `Surprise`), paired with a dark optical-instrument web workbench and hardened Flask API.
 
+**Live Application:** [https://emotix-tm0f.onrender.com/](https://emotix-tm0f.onrender.com/)  
+**Health Endpoint:** `https://emotix-tm0f.onrender.com/api/health`
+
 ---
 
 ## Core Capabilities

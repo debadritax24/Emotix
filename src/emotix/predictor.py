@@ -100,14 +100,16 @@ class EmotionPredictor:
                 )
 
         try:
+            import gc
             import numpy as np
             import tensorflow as tf
 
-            self._model = tf.keras.models.load_model(resolved_path)
+            self._model = tf.keras.models.load_model(resolved_path, compile=False)
             self.model_path = resolved_path
             # Warm up graph once so first live frame has no tracing lag
             dummy = np.zeros((1, *self.config.image_size, self.config.channels), dtype="float32")
             self._model(dummy, training=False)
+            gc.collect()
         except Exception as exc:
             self._model = None
             if not self.demo_fallback:

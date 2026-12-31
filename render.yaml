@@ -3,7 +3,7 @@ services:
     name: emotix
     runtime: docker
     region: singapore
-    plan: standard
+    plan: free
     healthCheckPath: /api/health
     autoDeploy: true
     envVars:
@@ -28,6 +28,15 @@ services:
       - key: EMOTIX_MODEL_SHA256
         sync: false
       - key: EMOTIX_REDIS_URL
-        sync: false
+        fromService:
+          type: keyvalue
+          name: emotix-redis
+          property: connectionString
       - key: EMOTIX_CORS_ORIGINS
         sync: false
+
+  - type: keyvalue
+    name: emotix-redis
+    region: singapore
+    plan: free
+    ipAllowList: []

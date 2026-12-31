@@ -39,6 +39,22 @@ def _make_sample_png_bytes(width: int = 96, height: int = 96) -> bytes:
     return buf.getvalue()
 
 
+def _make_dummy_keras_model(path: Path) -> Path:
+    """Create a minimal valid .keras classifier for CI/production tests without repo weights."""
+    import tensorflow as tf
+
+    model = tf.keras.Sequential(
+        [
+            tf.keras.layers.Input(shape=(48, 48, 1)),
+            tf.keras.layers.Flatten(),
+            tf.keras.layers.Dense(len(EMOTION_LABELS), activation="softmax"),
+        ]
+    )
+    path.parent.mkdir(parents=True, exist_ok=True)
+    model.save(path)
+    return path
+
+
 @contextmanager
 def _temp_env(**overrides: str | None):
     saved = {k: os.environ.get(k) for k in overrides}
@@ -341,63 +357,66 @@ class TestEmotixCore(unittest.TestCase):
             with self.assertRaises(RuntimeError):
                 app_module.create_app()
 
-        with _mini_redis_server() as redis_url, _temp_env(
-            EMOTIX_ENV="production",
-            SECRET_KEY="test-prod-secret-key-32bytes-min",
-            EMOTIX_REDIS_URL=redis_url,
-            EMOTIX_CORS_ORIGINS="https://app.emotix.example",
-            EMOTIX_SESSION_COOKIE_SECURE="true",
-            EMOTIX_ENABLE_UPLOAD_DB="false",
-            EMOTIX_DB_BACKEND="disabled",
-            EMOTIX_MODEL_SHA256=None,
-        ):
-            prod_app = app_module.create_app()
-            prod_app.extensions["emotix"]["limiter"].enabled = False
-            client_a = prod_app.test_client()
-            client_b = prod_app.test_client()
+        with tempfile.TemporaryDirectory() as tmpdir, _mini_redis_server() as redis_url:
+            dummy_model = _make_dummy_keras_model(Path(tmpdir) / "test_prod.keras")
+            with _temp_env(
+                EMOTIX_ENV="production",
+                SECRET_KEY="test-prod-secret-key-32bytes-min",
+                EMOTIX_REDIS_URL=redis_url,
+                EMOTIX_CORS_ORIGINS="https://app.emotix.example",
+                EMOTIX_SESSION_COOKIE_SECURE="true",
+                EMOTIX_ENABLE_UPLOAD_DB="false",
+                EMOTIX_DB_BACKEND="disabled",
+                EMOTIX_MODEL_PATH=str(dummy_model),
+                EMOTIX_MODEL_SHA256=None,
+            ):
+                prod_app = app_module.create_app()
+                prod_app.extensions["emotix"]["limiter"].enabled = False
+                client_a = prod_app.test_client()
+                client_b = prod_app.test_client()
 
-            # CORS allowed vs disallowed origin
-            allowed = client_a.get(
-                "/api/health", headers={"Origin": "https://app.emotix.example"}
-            )
-            self.assertEqual(
-                allowed.headers.get("Access-Control-Allow-Origin"),
-                "https://app.emotix.example",
-            )
-            disallowed = client_a.get(
-                "/api/health", headers={"Origin": "https://evil.example"}
-            )
-            self.assertIsNone(disallowed.headers.get("Access-Control-Allow-Origin"))
+                # CORS allowed vs disallowed origin
+                allowed = client_a.get(
+                    "/api/health", headers={"Origin": "https://app.emotix.example"}
+                )
+                self.assertEqual(
+                    allowed.headers.get("Access-Control-Allow-Origin"),
+                    "https://app.emotix.example",
+                )
+                disallowed = client_a.get(
+                    "/api/health", headers={"Origin": "https://evil.example"}
+                )
+                self.assertIsNone(disallowed.headers.get("Access-Control-Allow-Origin"))
 
-            # Homepage does NOT eagerly issue a session cookie or allocate session state
-            home = client_a.get("/")
-            self.assertEqual(home.status_code, 200)
-            html = home.get_data(as_text=True)
-            self.assertNotIn("uploads-gallery", html)
-            self.assertNotIn("Suicide & Crisis Lifeline", html)
-            self.assertEqual(home.headers.getlist("Set-Cookie"), [])
+                # Homepage does NOT eagerly issue a session cookie or allocate session state
+                home = client_a.get("/")
+                self.assertEqual(home.status_code, 200)
+                html = home.get_data(as_text=True)
+                self.assertNotIn("uploads-gallery", html)
+                self.assertNotIn("Suicide & Crisis Lifeline", html)
+                self.assertEqual(home.headers.getlist("Set-Cookie"), [])
 
-            # Session analytics isolation between Client A and Client B
-            up_a = client_a.post(
-                "/api/predict",
-                data={"image": (io.BytesIO(_make_sample_png_bytes(48, 48)), "a.png"), "source": "upload"},
-                content_type="multipart/form-data",
-            )
-            self.assertEqual(up_a.status_code, 200)
-            self.assertEqual(up_a.get_json()["session_stats"]["total_predictions"], 1)
-            cookies = up_a.headers.getlist("Set-Cookie")
-            self.assertTrue(any("HttpOnly" in c and "SameSite=Lax" in c and "Secure" in c for c in cookies))
+                # Session analytics isolation between Client A and Client B
+                up_a = client_a.post(
+                    "/api/predict",
+                    data={"image": (io.BytesIO(_make_sample_png_bytes(48, 48)), "a.png"), "source": "upload"},
+                    content_type="multipart/form-data",
+                )
+                self.assertEqual(up_a.status_code, 200)
+                self.assertEqual(up_a.get_json()["session_stats"]["total_predictions"], 1)
+                cookies = up_a.headers.getlist("Set-Cookie")
+                self.assertTrue(any("HttpOnly" in c and "SameSite=Lax" in c and "Secure" in c for c in cookies))
 
-            up_b = client_b.post(
-                "/api/predict",
-                data={"image": (io.BytesIO(_make_sample_png_bytes(48, 48)), "b.png"), "source": "upload"},
-                content_type="multipart/form-data",
-            )
-            self.assertEqual(up_b.status_code, 200)
-            self.assertEqual(up_b.get_json()["session_stats"]["total_predictions"], 1)
+                up_b = client_b.post(
+                    "/api/predict",
+                    data={"image": (io.BytesIO(_make_sample_png_bytes(48, 48)), "b.png"), "source": "upload"},
+                    content_type="multipart/form-data",
+                )
+                self.assertEqual(up_b.status_code, 200)
+                self.assertEqual(up_b.get_json()["session_stats"]["total_predictions"], 1)
 
-            reset_a = client_a.post("/api/reset")
-            self.assertEqual(reset_a.status_code, 200)
+                reset_a = client_a.post("/api/reset")
+                self.assertEqual(reset_a.status_code, 200)
             self.assertEqual(reset_a.get_json()["session_stats"]["total_predictions"], 0)
 
     def test_upload_disabled_and_authenticated_ownership_isolation(self) -> None:
@@ -640,52 +659,55 @@ class TestEmotixCore(unittest.TestCase):
         import app as app_module
 
         # 1. Production startup succeeds with EMOTIX_ENABLE_UPLOAD_DB=false, EMOTIX_DB_BACKEND=disabled, no MongoDB
-        with _mini_redis_server() as redis_url, _temp_env(
-            EMOTIX_ENV="production",
-            SECRET_KEY="test-prod-secret-key-32bytes-min",
-            EMOTIX_REDIS_URL=redis_url,
-            EMOTIX_ENABLE_UPLOAD_DB="false",
-            EMOTIX_DB_BACKEND="disabled",
-            EMOTIX_MONGO_URI=None,
-            EMOTIX_MODEL_SHA256=None,
-        ):
-            prod_app = app_module.create_app()
-            ext = prod_app.extensions["emotix"]
-            self.assertIsNone(ext["db"])
-            client = prod_app.test_client()
+        with tempfile.TemporaryDirectory() as tmpdir, _mini_redis_server() as redis_url:
+            dummy_model = _make_dummy_keras_model(Path(tmpdir) / "test_prod.keras")
+            with _temp_env(
+                EMOTIX_ENV="production",
+                SECRET_KEY="test-prod-secret-key-32bytes-min",
+                EMOTIX_REDIS_URL=redis_url,
+                EMOTIX_ENABLE_UPLOAD_DB="false",
+                EMOTIX_DB_BACKEND="disabled",
+                EMOTIX_MONGO_URI=None,
+                EMOTIX_MODEL_PATH=str(dummy_model),
+                EMOTIX_MODEL_SHA256=None,
+            ):
+                prod_app = app_module.create_app()
+                ext = prod_app.extensions["emotix"]
+                self.assertIsNone(ext["db"])
+                client = prod_app.test_client()
 
-            # Health reports database disabled & not required
-            health_resp = client.get("/api/health")
-            health_json = health_resp.get_json()
-            self.assertEqual(health_json["storage_backend"], "disabled")
-            self.assertEqual(
-                health_json["checks"]["database"],
-                {"required": False, "backend": "disabled", "ok": True},
-            )
-            self.assertIn("Content-Security-Policy", health_resp.headers)
-            self.assertEqual(health_resp.headers.get("X-Content-Type-Options"), "nosniff")
+                # Health reports database disabled & not required
+                health_resp = client.get("/api/health")
+                health_json = health_resp.get_json()
+                self.assertEqual(health_json["storage_backend"], "disabled")
+                self.assertEqual(
+                    health_json["checks"]["database"],
+                    {"required": False, "backend": "disabled", "ok": True},
+                )
+                self.assertIn("Content-Security-Policy", health_resp.headers)
+                self.assertEqual(health_resp.headers.get("X-Content-Type-Options"), "nosniff")
 
-            # Active prediction allocates a session and sets Cache-Control: no-store
-            pred_resp = client.post(
-                "/api/predict",
-                data={"image": (io.BytesIO(_make_sample_png_bytes(48, 48)), "ok.png"), "source": "upload"},
-                content_type="multipart/form-data",
-            )
-            self.assertEqual(pred_resp.status_code, 200)
-            self.assertEqual(pred_resp.headers.get("Cache-Control"), "no-store, max-age=0")
-            self.assertEqual(len(ext["session_store"]._sessions), 1)
+                # Active prediction allocates a session and sets Cache-Control: no-store
+                pred_resp = client.post(
+                    "/api/predict",
+                    data={"image": (io.BytesIO(_make_sample_png_bytes(48, 48)), "ok.png"), "source": "upload"},
+                    content_type="multipart/form-data",
+                )
+                self.assertEqual(pred_resp.status_code, 200)
+                self.assertEqual(pred_resp.headers.get("Cache-Control"), "no-store, max-age=0")
+                self.assertEqual(len(ext["session_store"]._sessions), 1)
 
-            # 600 bot GET / or POST /api/reset calls without session must NOT allocate or evict active session
-            anon_client = prod_app.test_client()
-            for _ in range(600):
-                self.assertEqual(anon_client.get("/").status_code, 200)
-            self.assertEqual(len(ext["session_store"]._sessions), 1)
+                # 600 bot GET / or POST /api/reset calls without session must NOT allocate or evict active session
+                anon_client = prod_app.test_client()
+                for _ in range(600):
+                    self.assertEqual(anon_client.get("/").status_code, 200)
+                self.assertEqual(len(ext["session_store"]._sessions), 1)
 
-            # Verify active user's session still retains its 1 prediction
-            reset_resp = client.post("/api/reset")
-            self.assertEqual(reset_resp.status_code, 200)
-            self.assertEqual(reset_resp.headers.get("Cache-Control"), "no-store, max-age=0")
-            self.assertEqual(reset_resp.get_json()["session_stats"]["total_predictions"], 0)
+                # Verify active user's session still retains its 1 prediction
+                reset_resp = client.post("/api/reset")
+                self.assertEqual(reset_resp.status_code, 200)
+                self.assertEqual(reset_resp.headers.get("Cache-Control"), "no-store, max-age=0")
+                self.assertEqual(reset_resp.get_json()["session_stats"]["total_predictions"], 0)
 
         # 2. If Redis drops after startup, /api/predict returns structured HTTP 503 instead of 500
         srv_cm = _mini_redis_server()

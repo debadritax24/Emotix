@@ -47,7 +47,13 @@ class EmotionPredictor:
         demo_fallback: bool | None = None,
     ) -> None:
         self.config = config or ModelConfig()
-        self.model_path = Path(model_path) if model_path else self.config.default_model_path
+        env_model_path = os.getenv("EMOTIX_MODEL_PATH", "").strip()
+        if model_path is not None:
+            self.model_path = Path(model_path)
+        elif env_model_path:
+            self.model_path = Path(env_model_path)
+        else:
+            self.model_path = self.config.default_model_path
         self.is_production = os.getenv("EMOTIX_ENV", "").strip().lower() == "production"
         if demo_fallback is None:
             if self.is_production:

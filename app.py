@@ -1,20 +1,14 @@
-"""Flask web server and REST API for the EMOTIX AI facial-expression console."""
+"""Flask web server and REST API entry point for the EMOTIX facial-expression workbench."""
 
 from __future__ import annotations
 
-import base64
-import binascii
 import hmac
-import io
 import json
 import os
 import secrets
 import sys
-import threading
 import time
 import uuid
-from collections import OrderedDict, deque
-from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
@@ -32,254 +26,38 @@ from flask import Flask, Response, jsonify, make_response, render_template, requ
 from flask_cors import CORS
 from flask_limiter import Limiter
 from flask_limiter.util import get_remote_address
-from PIL import Image, UnidentifiedImageError
 from werkzeug.middleware.proxy_fix import ProxyFix
-from werkzeug.utils import secure_filename
 
 from emotix.actions import MoodSessionTracker
 from emotix.config import EMOTION_LABELS
 from emotix.database import EmotixDatabase, MongoEmotixDatabase, create_database
 from emotix.predictor import EmotionPredictor
-
-MAX_UPLOAD_BYTES = 10 * 1024 * 1024  # 10 MB
-MAX_IMAGE_WIDTH = 4096
-MAX_IMAGE_HEIGHT = 4096
-MAX_IMAGE_PIXELS = 16_000_000
-MAX_SESSIONS = 512
-
-CONTENT_SECURITY_POLICY = (
-    "default-src 'self'; "
-    "script-src 'self'; "
-    "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; "
-    "font-src 'self' https://fonts.gstatic.com; "
-    "img-src 'self' blob: data:; "
-    "connect-src 'self'; "
-    "media-src 'self' mediastream: blob:; "
-    "object-src 'none'; "
-    "frame-ancestors 'none'; "
-    "base-uri 'self'"
+from emotix.security import (
+    CONTENT_SECURITY_POLICY,
+    FORMAT_TO_MIME,
+    MAX_IMAGE_HEIGHT,
+    MAX_IMAGE_PIXELS,
+    MAX_IMAGE_WIDTH,
+    MAX_UPLOAD_BYTES,
+    configure_redis,
+    decode_base64_image,
+    parse_api_tokens,
+    sanitize_upload_filename,
+    validate_image_bytes,
 )
+from emotix.session import MAX_SESSIONS, SessionAnalytics, SessionStateStore
 
-FORMAT_TO_MIME: dict[str, str] = {
-    "JPEG": "image/jpeg",
-    "PNG": "image/png",
-    "WEBP": "image/webp",
-    "BMP": "image/bmp",
-    "GIF": "image/gif",
-}
-
-Image.MAX_IMAGE_PIXELS = MAX_IMAGE_PIXELS
-
-
-class SessionAnalytics:
-    """Thread-safe in-memory per-browser-session analytics from observed predictions."""
-
-    def __init__(self, max_entries: int = 50) -> None:
-        self._lock = threading.RLock()
-        self.counts: dict[str, int] = {label: 0 for label in EMOTION_LABELS}
-        self.total_predictions: int = 0
-        self.total_confidence: float = 0.0
-        self.total_latency_ms: float = 0.0
-        self.history: deque[dict[str, Any]] = deque(maxlen=max_entries)
-
-    def record(
-        self,
-        emotion: str,
-        confidence: float,
-        mode: str,
-        source: str,
-        face_detected: bool,
-        processing_ms: float,
-    ) -> dict[str, Any]:
-        entry = {
-            "timestamp": datetime.now(timezone.utc).isoformat(timespec="seconds"),
-            "expression": emotion,
-            "confidence": round(confidence, 4),
-            "mode": mode,
-            "source": source,
-            "face_detected": face_detected,
-            "processing_ms": processing_ms,
-        }
-        with self._lock:
-            if emotion in self.counts:
-                self.counts[emotion] += 1
-            self.total_predictions += 1
-            self.total_confidence += confidence
-            self.total_latency_ms += processing_ms
-            self.history.appendleft(entry)
-            return self.snapshot()
-
-    def snapshot(self) -> dict[str, Any]:
-        with self._lock:
-            avg_conf = (
-                round(self.total_confidence / self.total_predictions, 4)
-                if self.total_predictions > 0
-                else 0.0
-            )
-            avg_ms = (
-                round(self.total_latency_ms / self.total_predictions, 1)
-                if self.total_predictions > 0
-                else 0.0
-            )
-            dominant = (
-                max(self.counts, key=lambda k: self.counts[k])
-                if self.total_predictions > 0
-                else None
-            )
-            return {
-                "total_predictions": self.total_predictions,
-                "dominant_expression": dominant,
-                "avg_confidence": avg_conf,
-                "avg_processing_ms": avg_ms,
-                "counts": dict(self.counts),
-                "recent_sessions": list(self.history),
-            }
-
-    def reset(self) -> None:
-        with self._lock:
-            self.counts = {label: 0 for label in EMOTION_LABELS}
-            self.total_predictions = 0
-            self.total_confidence = 0.0
-            self.total_latency_ms = 0.0
-            self.history.clear()
-
-
-class SessionStateStore:
-    """Thread-safe bounded store isolating analytics and trackers per session."""
-
-    def __init__(self, max_sessions: int = MAX_SESSIONS) -> None:
-        self._max_sessions = max_sessions
-        self._lock = threading.Lock()
-        self._sessions: OrderedDict[str, tuple[SessionAnalytics, MoodSessionTracker]] = (
-            OrderedDict()
-        )
-
-    def peek(self, sid: str | None) -> tuple[SessionAnalytics, MoodSessionTracker] | None:
-        """Return existing session state without creating or evicting entries."""
-        if not sid:
-            return None
-        with self._lock:
-            return self._sessions.get(sid)
-
-    def get(self, sid: str) -> tuple[SessionAnalytics, MoodSessionTracker]:
-        with self._lock:
-            if sid in self._sessions:
-                self._sessions.move_to_end(sid)
-                return self._sessions[sid]
-            pair = (SessionAnalytics(), MoodSessionTracker())
-            self._sessions[sid] = pair
-            while len(self._sessions) > self._max_sessions:
-                self._sessions.popitem(last=False)
-            return pair
-
-
-def _parse_api_tokens(raw_tokens: str) -> dict[str, str]:
-    """Parse 'token:user_id,token2:user2' strictly requiring token:user_id format."""
-    mapping: dict[str, str] = {}
-    for entry in raw_tokens.split(","):
-        item = entry.strip()
-        if not item:
-            continue
-        if ":" not in item:
-            raise ValueError(
-                "Invalid EMOTIX_API_TOKENS entry; each entry must use 'token:user_id' format."
-            )
-        token, user_id = item.split(":", 1)
-        token, user_id = token.strip(), user_id.strip()
-        if not token or not user_id:
-            raise ValueError(
-                "Invalid EMOTIX_API_TOKENS entry; token and user_id must both be non-empty."
-            )
-        if token in mapping:
-            raise ValueError("Duplicate token detected in EMOTIX_API_TOKENS.")
-        mapping[token] = user_id
-    return mapping
-
-
-def _configure_redis(is_prod: bool) -> tuple[str, Any]:
-    """Validate Redis URI and verify connectivity; forbid memory:// fallback in prod."""
-    redis_url = (
-        os.getenv("EMOTIX_REDIS_URL")
-        or os.getenv("REDIS_URL")
-        or ""
-    ).strip()
-
-    if is_prod and not redis_url:
-        raise RuntimeError(
-            "EMOTIX_REDIS_URL must be set in production (memory:// fallback is disabled)."
-        )
-
-    if not redis_url:
-        return "memory://", None
-
-    if not redis_url.startswith(("redis://", "rediss://")):
-        raise RuntimeError(
-            "EMOTIX_REDIS_URL must start with redis:// or rediss://."
-        )
-
-    client = redis_lib.from_url(redis_url, socket_connect_timeout=2, socket_timeout=2)
-    try:
-        if not client.ping():
-            raise RuntimeError("Redis PING returned False.")
-    except Exception as exc:
-        raise RuntimeError(f"Failed to connect to Redis at EMOTIX_REDIS_URL: {exc}") from exc
-
-    return redis_url, client
-
-
-def _decode_base64_image(data_url: str) -> bytes:
-    if not isinstance(data_url, str) or not data_url.strip():
-        raise ValueError("Empty image_base64 payload.")
-
-    raw = data_url.strip()
-    if raw.startswith("data:"):
-        header, _, body = raw.partition(",")
-        if not body or ";base64" not in header.lower():
-            raise ValueError("Malformed data URL; expected base64 image data URI.")
-        mime_part = header[5:].split(";", 1)[0].strip().lower()
-        if not mime_part.startswith("image/"):
-            raise ValueError("Unsupported data URL MIME type; expected image/*.")
-        encoded = body
-    else:
-        encoded = raw
-
-    if len(encoded) > (MAX_UPLOAD_BYTES * 4 // 3) + 1024:
-        raise ValueError("Encoded image exceeds 10 MB limit.")
-
-    try:
-        decoded = base64.b64decode(encoded, validate=True)
-    except (binascii.Error, ValueError) as exc:
-        raise ValueError("Invalid base64 image encoding.") from exc
-
-    if not decoded:
-        raise ValueError("Decoded image is empty.")
-    return decoded
-
-
-def _validate_image_bytes(image_bytes: bytes) -> str:
-    """Validate byte size, image dimensions, pixel count, and return safe MIME type."""
-    if len(image_bytes) > MAX_UPLOAD_BYTES:
-        raise ValueError("Image exceeds 10 MB maximum size.")
-    try:
-        with Image.open(io.BytesIO(image_bytes)) as img:
-            fmt = img.format
-            if fmt not in FORMAT_TO_MIME:
-                raise ValueError(f"Unsupported image format: {fmt}")
-            width, height = img.size
-            if width <= 0 or height <= 0:
-                raise ValueError("Image has invalid zero dimensions.")
-            if width > MAX_IMAGE_WIDTH or height > MAX_IMAGE_HEIGHT:
-                raise ValueError(
-                    f"Image dimensions {width}x{height} exceed {MAX_IMAGE_WIDTH}x{MAX_IMAGE_HEIGHT} limit."
-                )
-            if width * height > MAX_IMAGE_PIXELS:
-                raise ValueError(
-                    f"Image pixel count {width * height} exceeds {MAX_IMAGE_PIXELS} limit."
-                )
-            img.verify()
-            return FORMAT_TO_MIME[fmt]
-    except (Image.DecompressionBombError, UnidentifiedImageError, OSError, ValueError) as exc:
-        raise ValueError(f"Invalid image file: {exc}") from exc
+__all__ = [
+    "CONTENT_SECURITY_POLICY",
+    "MAX_IMAGE_HEIGHT",
+    "MAX_IMAGE_PIXELS",
+    "MAX_IMAGE_WIDTH",
+    "MAX_SESSIONS",
+    "MAX_UPLOAD_BYTES",
+    "SessionAnalytics",
+    "SessionStateStore",
+    "create_app",
+]
 
 
 def create_app() -> Flask:
@@ -318,7 +96,7 @@ def create_app() -> Flask:
             supports_credentials=True,
         )
 
-    rate_storage_uri, redis_client = _configure_redis(is_prod)
+    rate_storage_uri, redis_client = configure_redis(is_prod)
     limiter_storage_options = (
         {"socket_connect_timeout": 2, "socket_timeout": 2}
         if rate_storage_uri.startswith(("redis://", "rediss://"))
@@ -347,7 +125,7 @@ def create_app() -> Flask:
                 "EMOTIX_DB_BACKEND cannot be 'disabled' when EMOTIX_ENABLE_UPLOAD_DB=true."
             )
 
-    api_tokens = _parse_api_tokens(os.getenv("EMOTIX_API_TOKENS", ""))
+    api_tokens = parse_api_tokens(os.getenv("EMOTIX_API_TOKENS", ""))
     if is_prod and upload_db_enabled and not api_tokens:
         raise RuntimeError(
             "EMOTIX_API_TOKENS must be set when EMOTIX_ENABLE_UPLOAD_DB=true in production."
@@ -460,7 +238,7 @@ def create_app() -> Flask:
 
     @flask_app.get("/")
     def index():
-        """Render the EMOTIX AI facial-expression console without allocating session state."""
+        """Render the EMOTIX facial-expression workbench without allocating session state."""
         ext = _ext()
         existing = ext["session_store"].peek(session.get("sid"))
         stats = existing[0].snapshot() if existing is not None else SessionAnalytics().snapshot()
@@ -530,8 +308,7 @@ def create_app() -> Flask:
         if "image" in request.files:
             uploaded = request.files["image"]
             image_bytes = uploaded.read()
-            cleaned_name = secure_filename(Path(uploaded.filename or "").name)
-            filename = (cleaned_name or "upload.jpg")[:128]
+            filename = sanitize_upload_filename(uploaded.filename)
             raw_source = request.form.get("source", "upload")
             source = raw_source if raw_source in {"upload", "camera"} else "upload"
             require_face = request.form.get("require_face", "false").lower() == "true"
@@ -546,7 +323,11 @@ def create_app() -> Flask:
                 return jsonify({"error": "Invalid JSON body."}), 400
             data_url = payload.get("image_base64", "")
             raw_source = payload.get("source", "camera")
-            source = raw_source if isinstance(raw_source, str) and raw_source in {"upload", "camera"} else "camera"
+            source = (
+                raw_source
+                if isinstance(raw_source, str) and raw_source in {"upload", "camera"}
+                else "camera"
+            )
             require_face = bool(payload.get("require_face", False))
             save_to_db = (
                 ext["upload_db_enabled"]
@@ -555,7 +336,7 @@ def create_app() -> Flask:
             )
             if data_url:
                 try:
-                    image_bytes = _decode_base64_image(data_url)
+                    image_bytes = decode_base64_image(data_url)
                 except ValueError as exc:
                     return jsonify({"error": str(exc)}), 400
 
@@ -570,7 +351,7 @@ def create_app() -> Flask:
             )
 
         try:
-            validated_mime = _validate_image_bytes(image_bytes)
+            validated_mime = validate_image_bytes(image_bytes)
         except ValueError as exc:
             return jsonify({"error": str(exc)}), 400
 

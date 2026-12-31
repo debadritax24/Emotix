@@ -1,42 +1,37 @@
-# Emotix — CNN Visible Facial-Expression Recognition
+# EMOTIX — Visible Facial-Expression Classification Workbench
 
-Real-time visible facial-expression classification using a Convolutional Neural Network (CNN) trained on 48×48 grayscale FER-2013 facial images across 7 classes (`Angry`, `Disgust`, `Fear`, `Happy`, `Neutral`, `Sad`, `Surprise`), paired with an AI vision console, per-session analytics, and optional expression-matched music suggestions.
+Real-time visible facial-expression classification powered by a 4-block Convolutional Neural Network (CNN) trained on 48×48 grayscale FER-2013 facial images across 7 classes (`Angry`, `Disgust`, `Fear`, `Happy`, `Neutral`, `Sad`, `Surprise`), paired with a dark optical-instrument web workbench and hardened Flask API.
 
 ---
 
-## Overview & Capabilities
+## Core Capabilities
 
-EMOTIX detects faces in live browser camera frames or uploaded images, preprocesses the facial region of interest into a 48×48 grayscale tensor, and runs a 4-block CNN classifier to output 7-class probability scores:
-
-- **Live Detection**: Consent-based browser webcam stream with bounding-box and optional facial-landmark overlays, no-face detection, and per-frame latency telemetry.
-- **Image Analysis**: Drag-and-drop and file-upload inference with strict size/dimension/MIME validation (`10 MB`, `4096×4096`, PIL format verification).
-- **Session Analytics**: Per-browser-session visible expression distribution charts and processing statistics built strictly from observed predictions.
-- **Optional Expression-Matched Music Suggestions**: Curated playlist and BPM suggestions mapped to the predicted visible expression label (`src/emotix/actions.py`).
+- **Image Analysis (Primary Workspace)**: Drag-and-drop, file browse, and clipboard paste (`Ctrl+V`) image inspection with OpenCV Haar face ROI overlay, pixel coordinates `(x, y) w×h`, inference latency, runner-up margin (`+pts`), and ranked 7-class softmax probabilities.
+- **Live Detection (Primary Workspace)**: Consent-gated webcam viewfinder with Start, Pause/Resume, Stop, and Single-Frame capture controls, genuine Haar face ROI tracking, and automatic `MediaStream` cleanup on navigation or page unload.
+- **Overview & Session Analytics**: Server-hydrated session telemetry across reloads with SVG expression distribution charts, chronological confidence trend plots, on-disk `.metrics.json` model reporting, JSON export, and two-step reset confirmation.
+- **Settings**: Local browser preference persistence (`localStorage` for camera consent, polling interval, and ROI overlay) cleanly separated from read-only backend model/runtime configuration.
 
 ---
 
 ## System Architecture
 
 ```
-Camera / Image Upload
+Browser Workbench (templates/index.html, static/style.css, static/app.js)
+  ├─ Precision darkroom UI · Strict CSP (script-src 'self', zero innerHTML)
+  └─ Consent-gated webcam capture · Transient image inspection
         │
         ▼
-Face Detection & Preprocessing (src/emotix/preprocessing.py)
-  ├─ Multi-pass OpenCV Haar Cascade ROI detection + CLAHE contrast normalization
-  ├─ Grayscale conversion (no global equalization on CNN ROI)
-  └─ Resize to 48×48 + normalize [0, 1]
+HTTP & Security Layer (app.py, src/emotix/security.py, src/emotix/session.py)
+  ├─ Same-origin enforcement for state-changing /api/* calls (403 on untrusted Origin)
+  ├─ PIL image/dimension/pixel validation (10 MB, 4096×4096, 16M px) + Cache-Control: no-store
+  ├─ Redis-backed rate limiting (60/min) with 503 fail-safe on backend drop
+  └─ Thread-safe bounded LRU SessionAnalytics / SessionStateStore (RLock)
         │
         ▼
-4-Block CNN Classifier (src/emotix/model.py & src/emotix/predictor.py)
-  ├─ Conv2D (64 → 128 → 256 → 512) + BatchNorm + MaxPool + Dropout
-  ├─ Dense (512 → 256) + Softmax (7 FER-2013 classes)
-  └─ Local dev/CI fallback only when EMOTIX_DEMO_FALLBACK=true (forbidden in production)
-        │
-        ▼
-Console & API Layer (app.py)
-  ├─ Per-session analytics (isolated by signed session cookie)
-  ├─ Redis-backed rate limiting (60 requests/minute on API endpoints)
-  └─ Ephemeral in-memory image processing (EMOTIX_ENABLE_UPLOAD_DB=false by default)
+Computer Vision & Inference (src/emotix/preprocessing.py, model.py, predictor.py)
+  ├─ Thread-locked OpenCV multi-pass Haar + CLAHE ROI detection (48×48×1, [0, 1])
+  ├─ 4-block Keras CNN (64 → 128 → 256 → 512 Conv2D + Dense 512 → 256 → Softmax 7)
+  └─ compile=False + post-warmup GC · Strict prod SHA-256 verification (no heuristic fallback)
 ```
 
 ---
@@ -45,43 +40,59 @@ Console & API Layer (app.py)
 
 ```
 Emotix/
-├── app.py                        # Flask AI vision console & REST API
-├── Dockerfile                    # Python 3.12-slim non-root production image
-├── render.yaml                   # Render Docker Blueprint (Singapore, Standard 2 GB)
-├── pyproject.toml                # Package metadata
-├── requirements.txt              # Development & training dependencies
-├── requirements-prod.txt         # Pinned production-only dependencies
-├── MEMORY.md                     # Project memory, decisions & conventions
-├── CONTRIBUTING.md               # Contributor workflow
+├── app.py                        # Flask entry point, HTTP routes & middlewares
+├── pyproject.toml                # Package build metadata & pytest configuration
+├── requirements.txt              # Local development & training dependencies
+├── requirements-prod.txt         # Pinned production runtime dependencies
+├── Dockerfile                    # Python 3.12-slim non-root container image
+├── .dockerignore                 # Build context exclusions (datasets, weights, secrets)
+├── render.yaml                   # Render Free Docker + Key Value (Redis) Blueprint
+├── .env.example                  # Documented environment variable template
+├── .gitignore                    # Exclusions for .env.*, datasets, weights & local DBs
+├── CONTRIBUTING.md               # Contributor guidelines
 ├── LICENSE                       # MIT License
-├── .env.example                  # Environment variable template
-├── notebooks/
-│   └── fer-2023.ipynb            # Kaggle FER-2013 training & evaluation notebook
-├── docs/
-│   ├── ARCHITECTURE.md           # CNN & pipeline design
-│   ├── DATASET_AND_TRAINING.md   # FER-2013 setup & training guide
-│   ├── PITCH.md                  # Demo overview & script
-│   ├── PRODUCTION_DEPLOYMENT.md  # Docker + Render deployment runbook
-│   └── assets/                   # Extracted training curves & confusion matrix
+├── MEMORY.md                     # Architectural decisions & operational conventions
+├── README.md                     # Project overview, setup, API & verification guide
+├── .github/
+│   └── workflows/
+│       └── ci.yml                # Python 3.12 compileall + pytest CI pipeline
+├── src/
+│   └── emotix/
+│       ├── __init__.py           # Package version metadata
+│       ├── config.py             # Emotion labels, colors, hyperparameters & thresholds
+│       ├── model.py              # 4-block Keras CNN architecture definition
+│       ├── preprocessing.py      # Thread-safe Haar Cascade ROI detection & 48×48 tensor prep
+│       ├── predictor.py          # Unified CNN inference engine (compile=False) + dev fallback
+│       ├── session.py            # Thread-safe SessionAnalytics & bounded SessionStateStore
+│       ├── security.py           # Image/base64 validation, token parser, Redis & CSP helpers
+│       ├── actions.py            # Thread-safe MoodSessionTracker & curated playlists
+│       ├── database.py           # Optional token-authenticated SQLite/MongoDB upload store
+│       ├── train.py              # CLI model training pipeline
+│       └── camera.py             # Standalone OpenCV desktop webcam runner
 ├── scripts/
-│   ├── fetch_model.py            # Atomic SHA-256-verified model downloader
-│   └── prepare_split.py          # Train/validation split helper
-├── src/emotix/
-│   ├── __init__.py
-│   ├── config.py                 # Labels, colors, hyperparameters, thresholds
-│   ├── model.py                  # Keras 4-block CNN definition
-│   ├── preprocessing.py          # Face detection & 48x48 normalization
-│   ├── predictor.py              # Unified CNN + dev-only fallback predictor
-│   ├── actions.py                # Expression-matched music suggestions
-│   ├── database.py               # Optional authenticated SQLite/MongoDB upload storage
-│   ├── train.py                  # CLI training script
-│   └── camera.py                 # OpenCV real-time webcam runner
-├── templates/index.html          # Dark AI vision console UI
+│   ├── fetch_model.py            # Atomic SHA-256-verified .keras artifact downloader
+│   └── prepare_split.py          # Dataset train/validation split helper
+├── templates/
+│   └── index.html                # 5-view Precision Optical Instrument HTML template
 ├── static/
-│   ├── style.css
-│   └── app.js
-└── tests/
-    └── test_emotix.py            # Unit, security & deployment tests
+│   ├── style.css                 # Responsive dark optical design system
+│   └── app.js                    # CSP-safe vanilla JS controller (zero innerHTML)
+├── tests/
+│   └── test_emotix.py            # Unit, security, concurrency, CI & hydration test suite
+├── docs/
+│   ├── ARCHITECTURE.md           # CNN layers, preprocessing & backend module design
+│   ├── DATASET_AND_TRAINING.md   # FER-2013 setup & training guide
+│   ├── PITCH.md                  # Demo walkthrough & scope overview
+│   ├── PRODUCTION_DEPLOYMENT.md  # Docker build, Render Blueprint & troubleshooting runbook
+│   └── assets/                   # Training curves & confusion matrix figures
+├── notebooks/
+│   └── fer-2023.ipynb            # Exploratory FER-2013 training & evaluation notebook
+├── models/
+│   ├── .gitkeep
+│   ├── emotix_cnn.keras          # Trained CNN checkpoint (gitignored)
+│   └── emotix_cnn.metrics.json   # Recorded training & validation metrics
+└── data/
+    └── .gitkeep                  # Placeholder for untracked local datasets (data/raw/)
 ```
 
 ---
@@ -97,29 +108,27 @@ pip install -r requirements.txt
 cp .env.example .env
 ```
 
-### 2. Run the Web Console
+### 2. Run the Web Workbench
 
 ```bash
 PYTHONPATH=src python app.py
 ```
 
-Open `http://127.0.0.1:5000` in your browser to use **Live Detection** or **Image Analysis**.
+Open `http://127.0.0.1:5000` in your browser (`127.0.0.1`, `localhost`, or `HTTPS` is required by browsers for webcam access).
 
-> **Note**: Outside production, if `models/emotix_cnn.keras` is absent and `EMOTIX_DEMO_FALLBACK=true`, Emotix falls back to a deterministic heuristic mode (`demo-heuristic`) for local development and CI. In production (`EMOTIX_ENV=production`), fallback is forbidden and startup fails loudly if the verified CNN artifact cannot load.
+> **Note:** Outside production, if `models/emotix_cnn.keras` is absent and `EMOTIX_DEMO_FALLBACK=true`, Emotix falls back to `demo-heuristic` mode for local testing and CI. When `EMOTIX_ENV=production`, heuristic and legacy `.h5` fallbacks are strictly disabled, `SECRET_KEY` and `EMOTIX_REDIS_URL` are mandatory, and model SHA-256 verification runs if configured.
 
-### 3. Train the CNN on FER-2013
+### 3. Train on FER-2013
 
-Place your dataset under `data/raw/train/<emotion>/`, `data/raw/val/<emotion>/`, and `data/raw/test/<emotion>/` (see [docs/DATASET_AND_TRAINING.md](docs/DATASET_AND_TRAINING.md)), then run:
+Place your dataset under `data/raw/{train,val,test}/<emotion>/` (see [docs/DATASET_AND_TRAINING.md](docs/DATASET_AND_TRAINING.md)) and run:
 
 ```bash
 PYTHONPATH=src python -m emotix.train --epochs 50 --batch-size 32 --lr 0.00054
 ```
 
-Trained weights are saved to `models/emotix_cnn.keras` along with `models/emotix_cnn.metrics.json`.
+### Benchmark Metrics (`models/emotix_cnn.keras`)
 
-### Trained Model Results
-
-- **Trained Checkpoint (`models/emotix_cnn.keras`, Epoch 42 early stop, best Epoch 34)**:
+- **FER-2013 Evaluation** (`EarlyStopping` Epoch 42, best weights Epoch 34):
   - Validation Accuracy (`2,872` images): **`68.49%`** (`val_loss: 0.8788`)
   - Held-Out Test Accuracy (`7,178` images): **`67.85%`** (`test_loss: 0.8932`)
 - **Baseline Notebook (`notebooks/fer-2023.ipynb`, 75 epochs)**:
@@ -128,40 +137,41 @@ Trained weights are saved to `models/emotix_cnn.keras` along with `models/emotix
 ![Training Curves](docs/assets/training_curves.png)
 ![Confusion Matrix](docs/assets/confusion_matrix.png)
 
-### 4. Run Real-Time OpenCV Webcam Mode
+### 4. Standalone OpenCV Webcam Runner
 
 ```bash
 PYTHONPATH=src python -m emotix.camera --camera 0
 ```
 
-Press `q` to exit.
+Press `q` to quit.
 
 ---
 
-## API Endpoints
+## API Reference
 
-| Method | Endpoint | Description |
-| :--- | :--- | :--- |
-| `GET` | `/` | AI vision console UI |
-| `GET` | `/api/health` | Read-only readiness check (`200` when CNN & required deps are ready, `503` otherwise) |
-| `POST` | `/api/predict` | Accepts multipart `image` or JSON `{"image_base64": "..."}` (`60/min` rate limit) |
-| `POST` | `/api/reset` | Resets only the caller's in-memory session analytics (`60/min` rate limit) |
+| Method | Endpoint | Rate Limit | Description |
+| :--- | :--- | :--- | :--- |
+| `GET` | `/` | — | Renders the 5-view workbench and embeds read-only session JSON hydration |
+| `GET` | `/api/health` | — | Stateless readiness check (`200` when CNN, Redis, and DB are ready; `503` otherwise) |
+| `POST` | `/api/predict` | `60/min` | Accepts multipart `image` or JSON `{"image_base64": "..."}` and returns 7-class predictions |
+| `POST` | `/api/reset` | `60/min` | Resets only the caller's isolated in-memory session analytics and expression window |
 
-*(Optional `/api/uploads*` endpoints are disabled by default via `EMOTIX_ENABLE_UPLOAD_DB=false` and return `404`.)*
+*(Upload persistence routes under `/api/uploads*` remain disabled (`404`) by default via `EMOTIX_ENABLE_UPLOAD_DB=false`.)*
 
 ---
 
-## Running Tests
+## Verification & Quality Checks
 
 ```bash
+node --check static/app.js
 python -m compileall -q app.py src scripts tests
 PYTHONPATH=src pytest -v
 ```
 
-For production Docker and Render deployment instructions, see [docs/PRODUCTION_DEPLOYMENT.md](docs/PRODUCTION_DEPLOYMENT.md).
+For containerized production setup (`Dockerfile`, `scripts/fetch_model.py`, and the Render Free Blueprint in [render.yaml](file:///home/debdritax24/Documents/Emotix/render.yaml)), see [docs/PRODUCTION_DEPLOYMENT.md](docs/PRODUCTION_DEPLOYMENT.md).
 
 ---
 
 ## Responsible Use Notice
 
-EMOTIX classifies **visible facial expressions** (`Angry`, `Disgust`, `Fear`, `Happy`, `Neutral`, `Sad`, `Surprise`) from facial image patterns. Predicted visible expressions **do not** reveal or verify a person's actual internal emotional, mental, or psychological condition, and must not be used for clinical assessment, mental-health inference, or high-stakes automated decisions. Raw camera frames are processed transiently in memory and are never persisted.
+EMOTIX classifies **visible facial expressions** (`Angry`, `Disgust`, `Fear`, `Happy`, `Neutral`, `Sad`, `Surprise`) from pixel patterns. Model outputs do **not** establish or verify internal feelings, mental health, or psychological state, and must not be used for clinical assessment or automated high-stakes decisions. Raw webcam frames are processed transiently in memory and are never persisted.

@@ -853,6 +853,72 @@ class TestEmotixCore(unittest.TestCase):
         self.assertTrue(mongo_db.delete_upload(rec_id, owner_id="alice"))
         self.assertEqual(mongo_db.count_uploads(owner_id="alice"), 0)
 
+    def test_index_hydrates_session_stats_consistently_and_enforces_csp(self) -> None:
+        import json
+        import re
+        import app as app_module
+
+        with _temp_env(
+            EMOTIX_ENV="development",
+            EMOTIX_DEMO_FALLBACK="true",
+            EMOTIX_ENABLE_UPLOAD_DB="false",
+            EMOTIX_DB_BACKEND="disabled",
+            EMOTIX_REDIS_URL=None,
+        ):
+            flask_app = app_module.create_app()
+            client = flask_app.test_client()
+
+            sample = _make_sample_png_bytes(64, 64)
+            pred_resp = client.post(
+                "/api/predict",
+                data={"image": (io.BytesIO(sample), "face.png"), "source": "upload"},
+                content_type="multipart/form-data",
+            )
+            self.assertEqual(pred_resp.status_code, 200)
+            pred_payload = pred_resp.get_json()
+            predicted_emotion = pred_payload["prediction"]["emotion"]
+
+            page = client.get("/")
+            self.assertEqual(page.status_code, 200)
+            html = page.get_data(as_text=True)
+
+            # All 5 workspace views and primary controls exist
+            for required_id in (
+                'id="view-overview"',
+                'id="view-upload"',
+                'id="view-live"',
+                'id="view-analytics"',
+                'id="view-settings"',
+                'id="btn-analyze-image"',
+                'id="btn-cam-start"',
+                'id="btn-cam-pause"',
+                'id="btn-cam-stop"',
+                'id="initial-session-stats"',
+            ):
+                self.assertIn(required_id, html)
+
+            # Embedded JSON snapshot stays consistent with server totals and counts
+            match = re.search(
+                r'<script id="initial-session-stats" type="application/json">(.*?)</script>',
+                html,
+                re.DOTALL,
+            )
+            self.assertIsNotNone(match)
+            snapshot = json.loads(match.group(1))
+            self.assertEqual(snapshot["total_predictions"], 1)
+            self.assertEqual(sum(snapshot["counts"].values()), 1)
+            self.assertEqual(snapshot["counts"][predicted_emotion], 1)
+            self.assertEqual(len(snapshot["recent_sessions"]), 1)
+
+            # Strict CSP compatibility: no executable inline <script> or inline DOM event handlers
+            inline_exec_scripts = re.findall(
+                r'<script(?![^>]*src=)(?![^>]*type="application/json")[^>]*>', html
+            )
+            self.assertEqual(inline_exec_scripts, [])
+            self.assertIsNone(
+                re.search(r"<[^>]*\son(?:click|change|load|error|submit|input)\s*=", html, re.IGNORECASE)
+            )
+
 
 if __name__ == "__main__":
     unittest.main()

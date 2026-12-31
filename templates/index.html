@@ -3,240 +3,395 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>EMOTIX — AI Facial Expression Console</title>
+  <title>EMOTIX — Facial Expression Analysis Workbench</title>
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&family=Space+Grotesk:wght@600;700&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="{{ url_for('static', filename='style.css', v='3') }}" />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&family=Space+Grotesk:wght@500;600;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="{{ url_for('static', filename='style.css', v='4') }}" />
 </head>
 <body>
-  <div class="console-shell">
-    <!-- Sidebar Navigation -->
-    <aside class="sidebar" id="sidebar">
-      <div class="sidebar-top">
-        <a href="#overview" class="brand" data-nav="overview">
-          <span class="brand-icon" aria-hidden="true">
-            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+  <div class="workbench-shell">
+    <!-- Left Navigation Rail -->
+    <aside class="rail" id="sidebar">
+      <div class="rail-header">
+        <a href="#overview" class="brand" data-jump="overview">
+          <span class="brand-mark" aria-hidden="true">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round">
               <path d="M4 8V5a1 1 0 0 1 1-1h3M16 4h3a1 1 0 0 1 1 1v3M20 16v3a1 1 0 0 1-1 1h-3M8 20H5a1 1 0 0 1-1-1v-3"/>
               <circle cx="9.5" cy="10.5" r="1" fill="currentColor" stroke="none"/>
               <circle cx="14.5" cy="10.5" r="1" fill="currentColor" stroke="none"/>
-              <path d="M9.5 14.5c.9.8 4.1.8 5 0"/>
+              <path d="M9.5 14.5c.9.75 4.1.75 5 0"/>
             </svg>
           </span>
-          <div>
-            <div class="brand-title">EMOTIX</div>
-            <div class="brand-sub">Vision Console</div>
-          </div>
+          <span class="brand-copy">
+            <span class="brand-name">EMOTIX</span>
+            <span class="brand-tag mono">FER · 48×48×1</span>
+          </span>
         </a>
 
-        <button id="btn-mobile-menu" class="icon-btn mobile-only" type="button" aria-label="Toggle navigation">☰</button>
+        <button id="btn-mobile-menu" class="icon-btn mobile-only" type="button" aria-label="Toggle navigation" aria-expanded="false" aria-controls="side-nav">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+            <line x1="4" y1="7" x2="20" y2="7"/>
+            <line x1="4" y1="12" x2="20" y2="12"/>
+            <line x1="4" y1="17" x2="20" y2="17"/>
+          </svg>
+        </button>
       </div>
 
-      <nav class="side-nav" id="side-nav" aria-label="Main navigation">
-        <button class="nav-item active" type="button" data-view="overview">
-          <span class="nav-glyph">◈</span>
-          <span>Overview</span>
-        </button>
-        <button class="nav-item" type="button" data-view="live">
-          <span class="nav-glyph">◎</span>
-          <span>Live Detection</span>
-        </button>
+      <nav class="side-nav collapsed" id="side-nav" aria-label="Primary navigation">
+        <div class="nav-group-label">Inspect</div>
         <button class="nav-item" type="button" data-view="upload">
-          <span class="nav-glyph">◰</span>
+          <svg class="nav-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <rect x="3" y="4" width="18" height="16" rx="2"/>
+            <circle cx="8.5" cy="9.5" r="1.5"/>
+            <path d="M21 15l-4.5-4.5L7 20"/>
+          </svg>
           <span>Image Analysis</span>
         </button>
+
+        <button class="nav-item" type="button" data-view="live">
+          <svg class="nav-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M23 7l-7 5 7 5V7z"/>
+            <rect x="1" y="5" width="15" height="14" rx="2"/>
+          </svg>
+          <span>Live Detection</span>
+        </button>
+
+        <div class="nav-divider"></div>
+        <div class="nav-group-label">Workspace</div>
+
+        <button class="nav-item active" type="button" data-view="overview">
+          <svg class="nav-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <rect x="3" y="3" width="7" height="7" rx="1"/>
+            <rect x="14" y="3" width="7" height="7" rx="1"/>
+            <rect x="3" y="14" width="7" height="7" rx="1"/>
+            <rect x="14" y="14" width="7" height="7" rx="1"/>
+          </svg>
+          <span>Overview</span>
+        </button>
+
         <button class="nav-item" type="button" data-view="analytics">
-          <span class="nav-glyph">▤</span>
+          <svg class="nav-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <line x1="18" y1="20" x2="18" y2="10"/>
+            <line x1="12" y1="20" x2="12" y2="4"/>
+            <line x1="6" y1="20" x2="6" y2="14"/>
+          </svg>
           <span>Analytics</span>
         </button>
+
         <button class="nav-item" type="button" data-view="settings">
-          <span class="nav-glyph">⚙</span>
+          <svg class="nav-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <circle cx="12" cy="12" r="3"/>
+            <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/>
+          </svg>
           <span>Settings</span>
         </button>
       </nav>
 
-      <div class="sidebar-footer">
-        <div class="system-status-card">
-          <div class="status-row">
-            <span id="system-dot" class="status-dot online"></span>
+      <div class="rail-footer">
+        <div class="status-panel">
+          <div class="status-line">
+            <span id="system-dot" class="status-dot online" aria-hidden="true"></span>
             <span id="system-status-text">System Online</span>
           </div>
-          <div class="status-meta">
-            <span id="sidebar-mode-badge" class="mode-pill {{ 'is-cnn' if cnn_loaded else 'is-demo' }}">
-              {{ 'CNN Inference' if cnn_loaded else 'Demo Fallback' }}
+          <div class="status-meta-row">
+            <span id="sidebar-mode-badge" class="mode-tag {{ 'is-cnn' if cnn_loaded else 'is-demo' }}">
+              {{ 'CNN Active' if cnn_loaded else 'Demo Fallback' }}
             </span>
+            <span class="mono muted-xs">{{ model_meta.input_shape[0] }}×{{ model_meta.input_shape[1] }}</span>
           </div>
         </div>
-        <p class="responsible-mini">
-          Predicts visible facial expressions only. Raw camera frames are never saved.
+        <p class="rail-note">
+          Classifies visible facial expressions only. Raw frames stay in memory and are never persisted by default.
         </p>
       </div>
     </aside>
 
-    <!-- Main Workspace -->
-    <div class="main-area">
-      <!-- Top Bar -->
-      <header class="topbar">
-        <div>
-          <h1 id="page-title" class="page-title">Overview Dashboard</h1>
-          <p id="page-subtitle" class="page-subtitle">Real-time CNN facial-expression recognition telemetry</p>
+    <!-- Main Workbench -->
+    <main class="workspace">
+      <header class="workspace-header">
+        <div class="header-copy">
+          <h1 id="page-title" class="page-title">Overview</h1>
+          <p id="page-subtitle" class="page-subtitle">Workspace summary, model readiness, and direct launchers for optical facial-expression analysis</p>
         </div>
-        <div class="topbar-actions">
-          <span id="top-model-pill" class="chip {{ 'chip-accent' if cnn_loaded else 'chip-warn' }}">
-            {{ 'Model: ' ~ model_meta.model_file if cnn_loaded else 'Demo Fallback Mode' }}
+        <div class="header-actions">
+          <span id="top-model-pill" class="engine-badge {{ 'is-cnn' if cnn_loaded else 'is-demo' }}">
+            <span class="engine-dot" aria-hidden="true"></span>
+            <span id="top-model-text">{{ model_meta.model_file if cnn_loaded else 'Demo Fallback Mode' }}</span>
           </span>
-          <button class="btn btn-secondary" type="button" data-jump="upload">Upload Image</button>
-          <button class="btn btn-primary" type="button" data-jump="live">Live Detection</button>
+          <button class="btn btn-secondary btn-sm" type="button" data-jump="upload">Image Analysis</button>
+          <button class="btn btn-primary btn-sm" type="button" data-jump="live">Live Detection</button>
         </div>
       </header>
 
-      <!-- Global Responsible Use Banner -->
-      <div class="notice-bar">
-        <span class="notice-dot"></span>
-        <span>
-          <strong>Visible Expression Scope:</strong> Outputs represent model predictions of visible facial configurations across 7 classes and do not verify internal feelings or psychological states.
-        </span>
-      </div>
+      <!-- Live Feedback Toast Area -->
+      <div id="app-toast" class="toast hidden" role="status" aria-live="polite"></div>
 
-      <!-- VIEW 1: OVERVIEW DASHBOARD -->
-      <section id="view-overview" class="view active">
-        <div class="kpi-grid">
-          <article class="card kpi-card">
-            <div class="kpi-label">Active Inference Engine</div>
-            <div id="ov-engine" class="kpi-value">{{ 'CNN Model' if cnn_loaded else 'Demo Fallback' }}</div>
-            <div id="ov-engine-sub" class="kpi-sub">{{ model_meta.model_file if cnn_loaded else 'No trained weights loaded' }}</div>
+      <!-- VIEW: OVERVIEW (Workspace Summary & Launchpad) -->
+      <section id="view-overview" class="view active" aria-labelledby="page-title">
+        <!-- Primary Experience Launchers -->
+        <div class="launcher-grid">
+          <article class="panel launcher-panel">
+            <div class="launcher-top">
+              <span class="launcher-kicker mono">PRIMARY · STATIC INSPECTION</span>
+              <span class="muted-xs mono">PNG · JPG · WEBP</span>
+            </div>
+            <h2>Image Analysis</h2>
+            <p class="launcher-desc">
+              Inspect a single portrait or frame on a calibrated viewport with Haar face ROI detection, inference latency, and ranked 7-class CNN confidence scores.
+            </p>
+            <div class="launcher-foot">
+              <button class="btn btn-primary" type="button" data-jump="upload">Open Image Analysis</button>
+              <span class="muted-xs">Transient in-memory processing</span>
+            </div>
           </article>
-          <article class="card kpi-card">
-            <div class="kpi-label">Session Predictions</div>
-            <div id="ov-total" class="kpi-value mono">{{ session_stats.total_predictions }}</div>
-            <div class="kpi-sub">In-memory current session</div>
-          </article>
-          <article class="card kpi-card">
-            <div class="kpi-label">Avg. Inference Latency</div>
-            <div id="ov-latency" class="kpi-value mono">{{ session_stats.avg_processing_ms }} ms</div>
-            <div class="kpi-sub">Measured server roundtrip</div>
-          </article>
-          <article class="card kpi-card">
-            <div class="kpi-label">Dominant Expression</div>
-            <div id="ov-dominant" class="kpi-value">{{ session_stats.dominant_expression or '—' }}</div>
-            <div id="ov-avg-conf" class="kpi-sub">Avg confidence: {{ (session_stats.avg_confidence * 100)|round(1) if session_stats.total_predictions else 0 }}%</div>
+
+          <article class="panel launcher-panel">
+            <div class="launcher-top">
+              <span class="launcher-kicker mono">PRIMARY · REAL-TIME STREAM</span>
+              <span id="ov-cam-badge" class="inline-status">Camera Idle</span>
+            </div>
+            <h2>Live Detection</h2>
+            <p class="launcher-desc">
+              Consent-gated webcam analysis streaming cropped grayscale face ROIs to the 7-class CNN with Start, Pause, Stop, and Single-Frame capture controls.
+            </p>
+            <div class="launcher-foot">
+              <button class="btn btn-secondary" type="button" data-jump="live">Open Live Detection</button>
+              <span class="muted-xs">Stream stops on navigation</span>
+            </div>
           </article>
         </div>
 
-        <div class="overview-grid">
-          <!-- Live Detection Preview Card -->
-          <article class="card">
-            <div class="card-head">
-              <h2>Live Detection Preview</h2>
-              <span id="ov-cam-badge" class="chip">Camera Idle</span>
+        <!-- Compact Engine & Session Strip -->
+        <div class="telemetry-strip panel">
+          <div class="strip-cell">
+            <span class="strip-label">Inference Engine</span>
+            <span id="ov-engine" class="strip-val">{{ 'CNN Model' if cnn_loaded else 'Demo Fallback' }}</span>
+            <span id="ov-engine-sub" class="strip-sub mono">{{ model_meta.model_file if cnn_loaded else 'Heuristic mode' }}</span>
+          </div>
+          <div class="strip-cell">
+            <span class="strip-label">Face Detector</span>
+            <span class="strip-val">{{ 'OpenCV Haar' if model_meta.opencv_available else 'Full Frame' }}</span>
+            <span class="strip-sub mono">{{ 'Ready' if model_meta.opencv_available else 'OpenCV unavailable' }}</span>
+          </div>
+          <div class="strip-cell">
+            <span class="strip-label">Session Predictions</span>
+            <span id="ov-total" class="strip-val mono">{{ session_stats.total_predictions }}</span>
+            <span id="ov-dominant" class="strip-sub">Top: {{ session_stats.dominant_expression or '—' }}</span>
+          </div>
+          <div class="strip-cell">
+            <span class="strip-label">Mean Latency &amp; Conf.</span>
+            <span id="ov-latency" class="strip-val mono">{{ session_stats.avg_processing_ms }} ms</span>
+            <span id="ov-avg-conf" class="strip-sub mono">Avg conf: {{ (session_stats.avg_confidence * 100)|round(1) if session_stats.total_predictions else 0 }}%</span>
+          </div>
+        </div>
+
+        <!-- Concise Overview Summary & Recent Activity -->
+        <div class="overview-lower">
+          <article class="panel">
+            <div class="panel-head">
+              <div>
+                <h3>Latest Observed Result</h3>
+                <p class="panel-sub">Most recent prediction in this browser session</p>
+              </div>
+              <button class="btn-link" type="button" data-jump="analytics">Full Analytics →</button>
             </div>
-            <div class="ov-preview-body">
-              <div class="ov-expression-box">
-                <div id="ov-last-emoji" class="ov-emoji">◎</div>
-                <div>
-                  <div id="ov-last-label" class="ov-label">No scans recorded yet</div>
-                  <div id="ov-last-meta" class="ov-meta">Start Live Detection or analyze an image to view predictions.</div>
+
+            <div class="latest-readout">
+              <div id="ov-last-symbol" class="readout-mark mono">—</div>
+              <div class="latest-copy">
+                <div id="ov-last-label" class="latest-title">No predictions recorded yet</div>
+                <div id="ov-last-meta" class="latest-meta">Run Image Analysis or Live Detection to observe visible expression scores.</div>
+              </div>
+            </div>
+
+            <div class="ov-summary-bars">
+              <div class="section-caption">
+                <span>Session Class Counts</span>
+                <span id="ov-dist-empty" class="muted-xs">No samples yet</span>
+              </div>
+              <div id="ov-dist-bars" class="bar-list compact">
+                {% for label in emotions %}
+                <div class="bar-row" data-ov-label="{{ label }}">
+                  <span class="bar-name">{{ label }}</span>
+                  <div class="bar-track"><div class="bar-fill" style="width: 0%"></div></div>
+                  <span class="bar-val mono">0</span>
+                </div>
+                {% endfor %}
+              </div>
+            </div>
+          </article>
+
+          <article class="panel">
+            <div class="panel-head">
+              <div>
+                <h3>Recent Activity</h3>
+                <p class="panel-sub">Last observed predictions (up to 6 shown)</p>
+              </div>
+              <div class="confirm-wrap" data-confirm-scope="overview-reset">
+                <button id="btn-ov-reset" class="btn btn-ghost btn-xs" type="button" data-reset-trigger>Reset Session</button>
+                <div class="confirm-inline hidden" data-reset-confirm>
+                  <span class="muted-xs">Clear session?</span>
+                  <button class="btn btn-danger btn-xs" type="button" data-reset-yes>Confirm</button>
+                  <button class="btn btn-ghost btn-xs" type="button" data-reset-no>Cancel</button>
                 </div>
               </div>
-              <div class="ov-actions">
-                <button class="btn btn-primary" type="button" data-jump="live">Open Live Detection</button>
-                <button class="btn btn-secondary" type="button" data-jump="upload">Open Image Analysis</button>
-              </div>
             </div>
-          </article>
 
-          <!-- Expression Distribution Chart -->
-          <article class="card">
-            <div class="card-head">
-              <h2>Expression Distribution</h2>
-              <span class="chip">Session Counts</span>
-            </div>
-            <div id="ov-dist-bars" class="bar-list">
-              {% for label in emotions %}
-              <div class="bar-row" data-ov-label="{{ label }}">
-                <span class="bar-name">{{ label }}</span>
-                <div class="bar-track"><div class="bar-fill" style="width: 0%"></div></div>
-                <span class="bar-val mono">0</span>
-              </div>
-              {% endfor %}
-            </div>
-            <p id="ov-dist-empty" class="empty-note">Run an analysis to populate real expression counts.</p>
-          </article>
-
-          <!-- Recent Analysis Sessions -->
-          <article class="card span-2">
-            <div class="card-head">
-              <h2>Recent Analysis Sessions</h2>
-              <button id="btn-ov-reset" class="btn btn-ghost btn-sm" type="button">Clear Session</button>
-            </div>
             <div class="table-wrap">
               <table class="data-table">
                 <thead>
                   <tr>
                     <th>Time (UTC)</th>
                     <th>Source</th>
-                    <th>Predicted Expression</th>
-                    <th>Confidence</th>
-                    <th>Face Detected</th>
-                    <th>Pipeline Mode</th>
+                    <th>Expression</th>
+                    <th>Conf.</th>
                     <th>Latency</th>
                   </tr>
                 </thead>
                 <tbody id="ov-recent-body">
                   <tr>
-                    <td colspan="7" class="table-empty">No predictions recorded in this session yet.</td>
+                    <td colspan="5" class="table-empty">No predictions recorded in this session yet.</td>
                   </tr>
                 </tbody>
               </table>
             </div>
           </article>
-
-          <!-- Model Status & Processing Statistics -->
-          <article class="card span-2">
-            <div class="card-head">
-              <h2>Model Status &amp; Processing Specifications</h2>
-              <span class="chip {{ 'chip-accent' if model_meta.opencv_available else 'chip-warn' }}">
-                OpenCV Haar: {{ 'Ready' if model_meta.opencv_available else 'Unavailable' }}
-              </span>
-            </div>
-            <div class="spec-grid">
-              <div class="spec-item">
-                <span class="spec-key">Mode</span>
-                <span id="spec-mode" class="spec-val mono">{{ model_meta.mode }}</span>
-              </div>
-              <div class="spec-item">
-                <span class="spec-key">Weights File</span>
-                <span class="spec-val mono">{{ model_meta.model_file }}</span>
-              </div>
-              <div class="spec-item">
-                <span class="spec-key">CNN Input Tensor</span>
-                <span class="spec-val mono">{{ model_meta.input_shape[0] }}×{{ model_meta.input_shape[1] }}×{{ model_meta.input_shape[2] }}</span>
-              </div>
-              <div class="spec-item">
-                <span class="spec-key">Classes</span>
-                <span class="spec-val">{{ emotions|join(', ') }}</span>
-              </div>
-            </div>
-          </article>
         </div>
       </section>
 
-      <!-- VIEW 2: LIVE DETECTION -->
-      <section id="view-live" class="view">
-        <div class="split-layout">
-          <article class="card stage-card">
-            <div class="card-head">
-              <h2>Live Camera Feed</h2>
-              <div class="inline-controls">
-                <label class="toggle-inline">
-                  <input id="toggle-landmarks" type="checkbox" checked />
-                  <span>Facial Landmark Overlay</span>
-                </label>
-                <span id="live-state-pill" class="chip">Idle</span>
+      <!-- VIEW: IMAGE ANALYSIS (PRIMARY EXPERIENCE 1) -->
+      <section id="view-upload" class="view" aria-labelledby="page-title">
+        <div class="bench-layout">
+          <!-- Optical Inspection Stage -->
+          <div class="panel bench-stage-panel">
+            <div class="panel-head">
+              <div class="stage-meta-head">
+                <h2>Optical Inspection Viewport</h2>
+                <span id="upload-file-meta" class="mono muted-xs">No file selected</span>
+              </div>
+              <div class="btn-group">
+                <button id="btn-upload-another" class="btn btn-ghost btn-xs" type="button">Browse File</button>
+                <button id="btn-upload-clear" class="btn btn-ghost btn-xs" type="button" disabled>Remove</button>
               </div>
             </div>
 
-            <!-- Camera Viewport -->
+            <div id="dropzone" class="dropzone" tabindex="0" role="button" aria-label="Upload or drop a facial image">
+              <input id="upload-input" type="file" accept="image/*" hidden />
+              <div id="dropzone-prompt" class="dropzone-prompt">
+                <div class="empty-reticle" aria-hidden="true">
+                  <svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round">
+                    <path d="M4 8V5a1 1 0 0 1 1-1h3M16 4h3a1 1 0 0 1 1 1v3M20 16v3a1 1 0 0 1-1 1h-3M8 20H5a1 1 0 0 1-1-1v-3"/>
+                    <path d="M12 8v8M8 12h8"/>
+                  </svg>
+                </div>
+                <p class="drop-title">Drop an image here, click to browse, or paste from clipboard</p>
+                <span class="muted-xs">PNG, JPG, WebP · Up to 10 MB · Evaluated transiently in memory</span>
+              </div>
+
+              <div id="upload-preview-wrap" class="upload-preview-wrap hidden">
+                <img id="upload-preview" alt="Uploaded image under inspection" />
+                <canvas id="upload-overlay" class="overlay-canvas"></canvas>
+              </div>
+            </div>
+
+            <div id="upload-error" class="inline-alert error hidden" role="alert"></div>
+            <div id="upload-noface-note" class="inline-alert warn hidden">
+              No frontal face ROI detected by Haar Cascade — the full image was resized to 48×48 grayscale for CNN evaluation.
+            </div>
+
+            <div class="stage-bar">
+              <div class="btn-group">
+                <button id="btn-analyze-image" class="btn btn-primary" type="button" disabled>
+                  <span id="up-analyze-spinner" class="spinner hidden" aria-hidden="true"></span>
+                  <span id="up-analyze-label">Analyze Expression</span>
+                </button>
+              </div>
+              <div class="stage-telemetry mono muted-xs">
+                <span id="upload-face-dims">ROI: —</span>
+                <span class="sep">·</span>
+                <span id="upload-latency">Latency: -- ms</span>
+              </div>
+            </div>
+          </div>
+
+          <!-- Classification Inspector -->
+          <aside class="panel inspector-panel">
+            <div class="panel-head">
+              <h2>Classification Readout</h2>
+              <span id="upload-mode-chip" class="mono muted-xs">{{ model_meta.mode }}</span>
+            </div>
+
+            <div class="readout-hero">
+              <div class="readout-top">
+                <span class="readout-caption">Predicted Visible Expression</span>
+                <span id="up-pred-margin" class="mono muted-xs">Margin: —</span>
+              </div>
+              <div class="readout-primary">
+                <span id="up-pred-label" class="readout-class">Awaiting Image</span>
+                <span id="up-pred-conf" class="readout-score mono">--%</span>
+              </div>
+              <div id="up-pred-summary" class="readout-note">
+                Upload a face image and run analysis to inspect 7-class CNN probability scores.
+              </div>
+            </div>
+
+            <div class="section-caption">
+              <span>7-Class Probability Distribution</span>
+              <span class="mono muted-xs">Softmax</span>
+            </div>
+            <div id="upload-prob-bars" class="bar-list ranked">
+              {% for label in emotions %}
+              <div class="bar-row" data-up-label="{{ label }}">
+                <span class="bar-name">{{ label }}</span>
+                <div class="bar-track"><div class="bar-fill" style="width: 0%"></div></div>
+                <span class="bar-val mono">0.0%</span>
+              </div>
+              {% endfor %}
+            </div>
+
+            <p class="scope-footnote">
+              Scores quantify visible facial muscle configuration patterns across FER-2013 labels and are not definitive indicators of internal emotional or psychological states.
+            </p>
+          </aside>
+        </div>
+
+        {% if model_meta.upload_db_enabled %}
+        <article class="panel stored-uploads-panel">
+          <div class="panel-head">
+            <div>
+              <h3>Stored Uploads ({{ 'MongoDB' if model_meta.storage_backend == 'mongodb' else 'SQLite' }})</h3>
+              <p class="panel-sub">Scoped strictly to your authenticated API token</p>
+            </div>
+            <div class="btn-group">
+              <span id="db-upload-count" class="inline-status">Auth Required</span>
+              <button id="btn-refresh-uploads" class="btn btn-ghost btn-xs" type="button">Refresh</button>
+              <button id="btn-clear-uploads" class="btn btn-ghost btn-xs" type="button">Clear My Uploads</button>
+            </div>
+          </div>
+          <div id="uploads-gallery" class="uploads-gallery">
+            <p class="empty-note">Enter your API token in Settings to view or store your uploads.</p>
+          </div>
+        </article>
+        {% endif %}
+      </section>
+
+      <!-- VIEW: LIVE DETECTION (PRIMARY EXPERIENCE 2) -->
+      <section id="view-live" class="view" aria-labelledby="page-title">
+        <div class="bench-layout">
+          <!-- Camera Viewfinder -->
+          <div class="panel bench-stage-panel">
+            <div class="panel-head">
+              <div class="stage-meta-head">
+                <h2>Camera Viewfinder</h2>
+                <span id="live-state-pill" class="inline-status">Idle</span>
+              </div>
+              <label class="toggle-inline">
+                <input id="toggle-bbox-live" type="checkbox" checked />
+                <span>Haar Face ROI Box</span>
+              </label>
+            </div>
+
             <div id="live-stage" class="camera-stage">
               <video id="live-video" autoplay playsinline muted></video>
               <canvas id="live-overlay" class="overlay-canvas"></canvas>
@@ -245,16 +400,21 @@
               <!-- Consent Gate Overlay -->
               <div id="live-consent-gate" class="stage-overlay">
                 <div class="overlay-box">
-                  <div class="overlay-icon">◎</div>
+                  <div class="empty-reticle" aria-hidden="true">
+                    <svg width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round">
+                      <path d="M23 7l-7 5 7 5V7z"/>
+                      <rect x="1" y="5" width="15" height="14" rx="2"/>
+                    </svg>
+                  </div>
                   <h3>Camera Consent Required</h3>
                   <p>
-                    EMOTIX processes video frames transiently in memory for visible facial-expression classification. Raw camera frames are <strong>not saved</strong> to disk.
+                    Frames are captured in your browser and evaluated transiently in memory for visible expression classification. Raw camera frames are never saved.
                   </p>
-                  <button id="btn-grant-camera" class="btn btn-primary" type="button">Grant Access &amp; Start Camera</button>
+                  <button id="btn-grant-camera" class="btn btn-primary" type="button">Grant Consent &amp; Start Camera</button>
                 </div>
               </div>
 
-              <!-- Loading / Error / Permission Denied Overlay -->
+              <!-- Loading / Error / Paused Overlay -->
               <div id="live-status-overlay" class="stage-overlay hidden">
                 <div class="overlay-box">
                   <div id="live-overlay-title" class="overlay-title">Initializing Camera...</div>
@@ -265,37 +425,51 @@
 
               <!-- No Face Detected Banner -->
               <div id="live-noface-banner" class="noface-banner hidden">
-                No frontal face detected in frame — center your face with even lighting
+                No frontal face detected — center your face with even lighting
               </div>
             </div>
 
-            <div class="stage-footer">
+            <div class="stage-bar">
               <div class="btn-group">
                 <button id="btn-cam-start" class="btn btn-primary" type="button">Start Camera</button>
-                <button id="btn-cam-stop" class="btn btn-secondary" type="button" disabled>Stop Camera</button>
+                <button id="btn-cam-pause" class="btn btn-secondary" type="button" disabled>Pause</button>
+                <button id="btn-cam-stop" class="btn btn-ghost" type="button" disabled>Stop</button>
                 <button id="btn-cam-once" class="btn btn-ghost" type="button" disabled>Capture Frame</button>
               </div>
-              <span id="live-latency" class="mono muted-text">Latency: -- ms</span>
+              <div class="stage-telemetry mono muted-xs">
+                <span id="live-face-status">Face: —</span>
+                <span class="sep">·</span>
+                <span id="live-latency">Latency: -- ms</span>
+              </div>
             </div>
-          </article>
+          </div>
 
-          <article class="card telemetry-panel">
-            <div class="card-head">
-              <h2>Predicted Expression</h2>
-              <span id="live-mode-chip" class="chip">{{ model_meta.mode }}</span>
+          <!-- Live Classification Inspector -->
+          <aside class="panel inspector-panel">
+            <div class="panel-head">
+              <h2>Live Classification</h2>
+              <span id="live-mode-chip" class="mono muted-xs">{{ model_meta.mode }}</span>
             </div>
 
-            <div class="prediction-hero">
-              <div id="live-pred-emoji" class="pred-emoji">◎</div>
-              <div>
-                <div class="pred-caption">Predicted Visible Facial Expression</div>
-                <div id="live-pred-label" class="pred-label">Awaiting Camera</div>
-                <div id="live-pred-conf" class="pred-conf mono">Confidence: --</div>
+            <div class="readout-hero">
+              <div class="readout-top">
+                <span class="readout-caption">Predicted Visible Expression</span>
+                <span id="live-pred-margin" class="mono muted-xs">Margin: —</span>
+              </div>
+              <div class="readout-primary">
+                <span id="live-pred-label" class="readout-class">Camera Idle</span>
+                <span id="live-pred-conf" class="readout-score mono">--%</span>
+              </div>
+              <div id="live-pred-summary" class="readout-note">
+                Start the camera stream to evaluate facial expressions in real time. Stream pauses or stops cleanly when switching views.
               </div>
             </div>
 
-            <h3 class="section-label">7-Class Confidence Breakdown</h3>
-            <div id="live-prob-bars" class="bar-list">
+            <div class="section-caption">
+              <span>7-Class Probability Distribution</span>
+              <span class="mono muted-xs">Live frame</span>
+            </div>
+            <div id="live-prob-bars" class="bar-list ranked">
               {% for label in emotions %}
               <div class="bar-row" data-live-label="{{ label }}">
                 <span class="bar-name">{{ label }}</span>
@@ -305,136 +479,79 @@
               {% endfor %}
             </div>
 
-            <p class="disclaimer-box">
-              Facial expression scores reflect visible muscle configurations only and do not infer internal mental or emotional states.
+            <p class="scope-footnote">
+              Live predictions evaluate visible facial geometry only. Navigation away from this view stops the webcam stream automatically.
             </p>
-          </article>
+          </aside>
         </div>
       </section>
 
-      <!-- VIEW 3: IMAGE ANALYSIS -->
-      <section id="view-upload" class="view">
-        <div class="split-layout">
-          <article class="card stage-card">
-            <div class="card-head">
-              <h2>Image Upload &amp; Preview</h2>
-              <div class="btn-group">
-                <button id="btn-upload-another" class="btn btn-ghost btn-sm" type="button">Upload Another</button>
-                <button id="btn-upload-clear" class="btn btn-ghost btn-sm" type="button" disabled>Clear</button>
-              </div>
-            </div>
-
-            <div id="dropzone" class="dropzone" tabindex="0" role="button" aria-label="Upload image">
-              <input id="upload-input" type="file" accept="image/*" hidden />
-              <div id="dropzone-prompt" class="dropzone-prompt">
-                <div class="overlay-icon">◰</div>
-                <p><strong>Drag &amp; drop</strong> a facial image here, or click to browse</p>
-                <span class="muted-text">Supports PNG, JPG, WebP · Processed transiently in memory</span>
-              </div>
-              <div id="upload-preview-wrap" class="upload-preview-wrap hidden">
-                <img id="upload-preview" alt="Selected image preview" />
-                <canvas id="upload-overlay" class="overlay-canvas"></canvas>
-              </div>
-            </div>
-
-            <div id="upload-error" class="inline-alert error hidden" role="alert"></div>
-            <div id="upload-noface-note" class="inline-alert warn hidden">
-              No frontal face bounding box detected by Haar Cascade — full image evaluated directly.
-            </div>
-
-            <div class="stage-footer">
-              <button id="btn-analyze-image" class="btn btn-primary" type="button" disabled>Analyze Expression</button>
-              <span id="upload-latency" class="mono muted-text">Latency: -- ms</span>
-            </div>
-          </article>
-
-          <article class="card telemetry-panel">
-            <div class="card-head">
-              <h2>Analysis Result</h2>
-              <span id="upload-mode-chip" class="chip">{{ model_meta.mode }}</span>
-            </div>
-
-            <div class="prediction-hero">
-              <div id="up-pred-emoji" class="pred-emoji">◰</div>
-              <div>
-                <div class="pred-caption">Predicted Visible Facial Expression</div>
-                <div id="up-pred-label" class="pred-label">No Image Analyzed</div>
-                <div id="up-pred-conf" class="pred-conf mono">Confidence: --</div>
-              </div>
-            </div>
-
-            <h3 class="section-label">7-Class Confidence Breakdown</h3>
-            <div id="upload-prob-bars" class="bar-list">
-              {% for label in emotions %}
-              <div class="bar-row" data-up-label="{{ label }}">
-                <span class="bar-name">{{ label }}</span>
-                <div class="bar-track"><div class="bar-fill" style="width: 0%"></div></div>
-                <span class="bar-val mono">0.0%</span>
-              </div>
-              {% endfor %}
-            </div>
-          </article>
-        </div>
-
-        {% if model_meta.upload_db_enabled %}
-        <article class="card" style="margin-top: 1rem;">
-          <div class="card-head">
-            <h2>Stored Uploads ({{ 'MongoDB' if model_meta.storage_backend == 'mongodb' else 'SQLite' }})</h2>
-            <div class="btn-group">
-              <span id="db-upload-count" class="chip">Auth Required</span>
-              <button id="btn-refresh-uploads" class="btn btn-ghost btn-sm" type="button">Refresh</button>
-              <button id="btn-clear-uploads" class="btn btn-ghost btn-sm" type="button">Clear My Uploads</button>
-            </div>
+      <!-- VIEW: ANALYTICS -->
+      <section id="view-analytics" class="view" aria-labelledby="page-title">
+        <div class="telemetry-strip panel">
+          <div class="strip-cell">
+            <span class="strip-label">Observed Analyses</span>
+            <span id="an-total" class="strip-val mono">{{ session_stats.total_predictions }}</span>
+            <span class="strip-sub">Current browser session</span>
           </div>
-          <div id="uploads-gallery" class="uploads-gallery">
-            <p class="empty-note">Enter your API token in Settings to view or store your uploads.</p>
+          <div class="strip-cell">
+            <span class="strip-label">Dominant Class</span>
+            <span id="an-dominant" class="strip-val">{{ session_stats.dominant_expression or '—' }}</span>
+            <span class="strip-sub">Most frequent prediction</span>
           </div>
-        </article>
-        {% endif %}
-      </section>
-
-      <!-- VIEW 4: ANALYTICS -->
-      <section id="view-analytics" class="view">
-        <div class="kpi-grid">
-          <article class="card kpi-card">
-            <div class="kpi-label">Total Session Analyses</div>
-            <div id="an-total" class="kpi-value mono">0</div>
-            <div class="kpi-sub">Observed live + uploaded predictions</div>
-          </article>
-          <article class="card kpi-card">
-            <div class="kpi-label">Dominant Expression</div>
-            <div id="an-dominant" class="kpi-value">—</div>
-            <div class="kpi-sub">Most frequent in current session</div>
-          </article>
-          <article class="card kpi-card">
-            <div class="kpi-label">Mean Confidence</div>
-            <div id="an-conf" class="kpi-value mono">0.0%</div>
-            <div class="kpi-sub">Across observed predictions</div>
-          </article>
-          <article class="card kpi-card">
-            <div class="kpi-label">Mean Processing Time</div>
-            <div id="an-latency" class="kpi-value mono">0.0 ms</div>
-            <div class="kpi-sub">Server-measured latency</div>
-          </article>
+          <div class="strip-cell">
+            <span class="strip-label">Mean Confidence</span>
+            <span id="an-conf" class="strip-val mono">{{ (session_stats.avg_confidence * 100)|round(1) if session_stats.total_predictions else '0.0' }}%</span>
+            <span class="strip-sub">Observed predictions</span>
+          </div>
+          <div class="strip-cell">
+            <span class="strip-label">Mean Processing Time</span>
+            <span id="an-latency" class="strip-val mono">{{ session_stats.avg_processing_ms }} ms</span>
+            <span class="strip-sub">Server roundtrip</span>
+          </div>
         </div>
 
         <div class="analytics-grid">
-          <article class="card">
-            <div class="card-head">
-              <h2>Session Expression Distribution</h2>
-              <span class="chip">Observed Only</span>
+          <article class="panel">
+            <div class="panel-head">
+              <div>
+                <h3>Session Expression Distribution</h3>
+                <p class="panel-sub">Observed prediction counts only</p>
+              </div>
+              <span class="mono muted-xs">n = <span id="an-dist-n">{{ session_stats.total_predictions }}</span></span>
             </div>
             <div class="donut-layout">
-              <svg id="an-donut" class="donut-svg" viewBox="0 0 160 160" aria-label="Expression distribution chart"></svg>
+              <svg id="an-donut" class="donut-svg" viewBox="0 0 160 160" aria-label="Session expression distribution chart"></svg>
               <div id="an-legend" class="legend-list"></div>
             </div>
-            <p id="an-empty-msg" class="empty-note">No session analytics available yet. Run Live Detection or Image Analysis to collect real observations.</p>
+            <p id="an-empty-msg" class="empty-note">
+              No session observations recorded yet. Run Image Analysis or Live Detection to populate real counts.
+            </p>
           </article>
 
-          <article class="card">
-            <div class="card-head">
-              <h2>Stored Model Training Telemetry</h2>
-              <span class="chip">From Disk</span>
+          <article class="panel">
+            <div class="panel-head">
+              <div>
+                <h3>Session Confidence Trend</h3>
+                <p class="panel-sub">Chronological sequence of observed predictions</p>
+              </div>
+              <span id="an-trend-meta" class="mono muted-xs">0 samples</span>
+            </div>
+            <div id="an-trend-wrap" class="trend-wrap">
+              <svg id="an-trend-svg" class="trend-svg" viewBox="0 0 420 150" preserveAspectRatio="none" aria-label="Confidence trend across recent predictions"></svg>
+              <p id="an-trend-empty" class="empty-note">
+                At least 2 session predictions are required to plot observed confidence over time.
+              </p>
+            </div>
+          </article>
+
+          <article class="panel span-2">
+            <div class="panel-head">
+              <div>
+                <h3>Stored Model Training Telemetry</h3>
+                <p class="panel-sub">Read directly from disk <code>.metrics.json</code> when present</p>
+              </div>
+              <span class="mono muted-xs">{{ model_meta.model_file }}</span>
             </div>
             <div id="an-training-box" class="spec-grid">
               {% if model_meta.training_metrics %}
@@ -452,18 +569,28 @@
                 </div>
               {% else %}
                 <p class="empty-note">
-                  No <code>.metrics.json</code> file found on disk for <code>{{ model_meta.model_file }}</code>. Training metrics appear here automatically once a training run completes.
+                  No companion <code>.metrics.json</code> file found on disk for <code>{{ model_meta.model_file }}</code>. Offline evaluation metrics appear here automatically when a metrics artifact is present.
                 </p>
               {% endif %}
             </div>
           </article>
 
-          <article class="card span-2">
-            <div class="card-head">
-              <h2>Session Analysis Log</h2>
+          <article class="panel span-2">
+            <div class="panel-head">
+              <div>
+                <h3>Session Analysis Log</h3>
+                <p class="panel-sub">Complete in-memory audit trail for your current browser session</p>
+              </div>
               <div class="btn-group">
-                <button id="btn-export-json" class="btn btn-ghost btn-sm" type="button">Export JSON</button>
-                <button id="btn-an-clear" class="btn btn-ghost btn-sm" type="button">Clear Session</button>
+                <button id="btn-export-json" class="btn btn-ghost btn-xs" type="button">Export JSON</button>
+                <div class="confirm-wrap" data-confirm-scope="analytics-reset">
+                  <button id="btn-an-clear" class="btn btn-ghost btn-xs" type="button" data-reset-trigger>Clear Session</button>
+                  <div class="confirm-inline hidden" data-reset-confirm>
+                    <span class="muted-xs">Reset all?</span>
+                    <button class="btn btn-danger btn-xs" type="button" data-reset-yes>Confirm</button>
+                    <button class="btn btn-ghost btn-xs" type="button" data-reset-no>Cancel</button>
+                  </div>
+                </div>
               </div>
             </div>
             <div class="table-wrap">
@@ -490,33 +617,40 @@
         </div>
       </section>
 
-      <!-- VIEW 5: SETTINGS -->
-      <section id="view-settings" class="view">
-        <div class="settings-grid">
-          <article class="card">
-            <div class="card-head">
-              <h2>Camera Permissions &amp; Preferences</h2>
-              <span id="perm-badge" class="chip">Checking...</span>
+      <!-- VIEW: SETTINGS -->
+      <section id="view-settings" class="view" aria-labelledby="page-title">
+        <div class="settings-layout">
+          <!-- Editable Preferences -->
+          <article class="panel">
+            <div class="panel-head">
+              <div>
+                <h2>Application Preferences</h2>
+                <p class="panel-sub">Editable client-side preferences saved in your browser</p>
+              </div>
+              <span id="perm-badge" class="inline-status">Checking...</span>
             </div>
+
             <div class="setting-list">
               <div class="setting-row">
                 <div>
                   <div class="setting-title">Browser Camera Permission</div>
-                  <div class="setting-desc">Verify whether webcam access is granted, prompted, or denied.</div>
+                  <div class="setting-desc">Inspect browser camera access state (granted, prompt, or denied).</div>
                 </div>
-                <button id="btn-check-perm" class="btn btn-secondary btn-sm" type="button">Check Status</button>
+                <button id="btn-check-perm" class="btn btn-secondary btn-xs" type="button">Check Status</button>
               </div>
+
               <label class="setting-row">
                 <div>
                   <div class="setting-title">Require Explicit Camera Consent</div>
-                  <div class="setting-desc">Display privacy notice before activating the webcam stream.</div>
+                  <div class="setting-desc">Display the privacy notice before initializing webcam capture.</div>
                 </div>
                 <input id="pref-consent" type="checkbox" checked />
               </label>
+
               <label class="setting-row">
                 <div>
                   <div class="setting-title">Live Frame Polling Interval</div>
-                  <div class="setting-desc">Controls how often frames are sent to <code>/api/predict</code>.</div>
+                  <div class="setting-desc">Interval between webcam inference requests to <code>/api/predict</code>.</div>
                 </div>
                 <select id="pref-interval" class="select-input">
                   <option value="1000">1.0s (Fast)</option>
@@ -524,97 +658,118 @@
                   <option value="2500">2.5s (Low CPU)</option>
                 </select>
               </label>
+
               <label class="setting-row">
                 <div>
-                  <div class="setting-title">Draw Face Bounding Box</div>
-                  <div class="setting-desc">Render detected face rectangle on live and uploaded previews.</div>
+                  <div class="setting-title">Draw Haar Face Bounding Box</div>
+                  <div class="setting-desc">Overlay the detected OpenCV face rectangle on live and uploaded previews.</div>
                 </div>
                 <input id="pref-bbox" type="checkbox" checked />
               </label>
+
+              {% if model_meta.upload_db_enabled %}
+              <label class="setting-row">
+                <div>
+                  <div class="setting-title">API Token (Upload Persistence)</div>
+                  <div class="setting-desc">Bearer token for user-scoped stored uploads. Kept in memory only.</div>
+                </div>
+                <input id="pref-api-token" class="select-input" type="password" placeholder="Bearer token" autocomplete="off" />
+              </label>
+
+              <label class="setting-row">
+                <div>
+                  <div class="setting-title">Store Uploaded Images ({{ 'MongoDB' if model_meta.storage_backend == 'mongodb' else 'SQLite' }})</div>
+                  <div class="setting-desc">Save static uploads under your token. Webcam frames are never persisted.</div>
+                </div>
+                <input id="pref-save-uploads" type="checkbox" />
+              </label>
+
+              <div class="setting-row">
+                <div>
+                  <div class="setting-title">Clear My Stored Uploads</div>
+                  <div class="setting-desc">Delete uploaded records belonging to your authenticated token.</div>
+                </div>
+                <button id="btn-set-clear-db" class="btn btn-secondary btn-xs" type="button">Clear My Uploads</button>
+              </div>
+              {% endif %}
+
+              <div class="setting-row">
+                <div>
+                  <div class="setting-title">Clear In-Memory Session Data</div>
+                  <div class="setting-desc">Reset session counts, confidence averages, and activity history.</div>
+                </div>
+                <div class="confirm-wrap" data-confirm-scope="settings-reset">
+                  <button id="btn-set-reset" class="btn btn-secondary btn-xs" type="button" data-reset-trigger>Reset Session</button>
+                  <div class="confirm-inline hidden" data-reset-confirm>
+                    <span class="muted-xs">Reset now?</span>
+                    <button class="btn btn-danger btn-xs" type="button" data-reset-yes>Confirm</button>
+                    <button class="btn btn-ghost btn-xs" type="button" data-reset-no>Cancel</button>
+                  </div>
+                </div>
+              </div>
             </div>
           </article>
 
-          <article class="card">
-            <div class="card-head">
-              <h2>Model Information</h2>
-              <span class="chip {{ 'chip-accent' if cnn_loaded else 'chip-warn' }}">
+          <!-- Read-Only Model & Runtime Information -->
+          <article class="panel">
+            <div class="panel-head">
+              <div>
+                <h2>Model &amp; Runtime Specification</h2>
+                <p class="panel-sub">Read-only configuration reported by the Flask backend</p>
+              </div>
+              <span class="mode-tag {{ 'is-cnn' if cnn_loaded else 'is-demo' }}">
                 {{ 'CNN Loaded' if cnn_loaded else 'Demo Fallback' }}
               </span>
             </div>
+
             <div class="spec-grid">
               <div class="spec-item">
-                <span class="spec-key">Active Inference Mode</span>
+                <span class="spec-key">Inference Mode</span>
                 <span id="set-mode" class="spec-val mono">{{ model_meta.mode }}</span>
               </div>
               <div class="spec-item">
-                <span class="spec-key">Model File</span>
+                <span class="spec-key">Weights Artifact</span>
                 <span class="spec-val mono">{{ model_meta.model_file }}</span>
               </div>
               <div class="spec-item">
-                <span class="spec-key">Input Shape</span>
-                <span class="spec-val mono">48 × 48 × 1 (Grayscale)</span>
+                <span class="spec-key">Input Tensor Shape</span>
+                <span class="spec-val mono">{{ model_meta.input_shape[0] }} × {{ model_meta.input_shape[1] }} × {{ model_meta.input_shape[2] }} (Grayscale)</span>
               </div>
               <div class="spec-item">
                 <span class="spec-key">Face Detector</span>
                 <span class="spec-val">{{ 'OpenCV Haar Cascade' if model_meta.opencv_available else 'Unavailable (Full-image)' }}</span>
               </div>
+              <div class="spec-item">
+                <span class="spec-key">Upload Persistence</span>
+                <span class="spec-val mono">{{ model_meta.storage_backend if model_meta.upload_db_enabled else 'Disabled (Ephemeral)' }}</span>
+              </div>
+              <div class="spec-item">
+                <span class="spec-key">Taxonomy</span>
+                <span class="spec-val">{{ emotions|join(', ') }}</span>
+              </div>
             </div>
-          </article>
 
-          <article class="card span-2">
-            <div class="card-head">
-              <h2>Privacy &amp; Responsible AI Controls</h2>
-              <span class="chip chip-accent">No Raw Image Storage</span>
-            </div>
-            <div class="setting-list">
-              {% if model_meta.upload_db_enabled %}
-              <label class="setting-row">
-                <div>
-                  <div class="setting-title">API Token (Required for Upload Storage)</div>
-                  <div class="setting-desc">Bearer token authenticating your per-user stored uploads. Kept only in browser memory.</div>
-                </div>
-                <input id="pref-api-token" class="select-input" type="password" placeholder="Bearer token" autocomplete="off" />
-              </label>
-              <label class="setting-row">
-                <div>
-                  <div class="setting-title">Store Uploaded Images ({{ 'MongoDB' if model_meta.storage_backend == 'mongodb' else 'SQLite' }})</div>
-                  <div class="setting-desc">Save uploaded images scoped to your authenticated user in <code>{{ model_meta.storage_backend }}</code>. Live webcam frames are never saved.</div>
-                </div>
-                <input id="pref-save-uploads" type="checkbox" />
-              </label>
-              <div class="setting-row">
-                <div>
-                  <div class="setting-title">Clear My Stored Images</div>
-                  <div class="setting-desc">Permanently remove uploaded images owned by your authenticated token.</div>
-                </div>
-                <button id="btn-set-clear-db" class="btn btn-secondary btn-sm" type="button">Clear My Uploads</button>
-              </div>
-              {% else %}
-              <div class="setting-row">
-                <div>
-                  <div class="setting-title">Ephemeral Image Processing</div>
-                  <div class="setting-desc">Upload persistence is disabled (<code>EMOTIX_ENABLE_UPLOAD_DB=false</code>). Uploaded images and webcam frames are processed in memory and never saved.</div>
-                </div>
-                <span class="chip chip-accent">Enforced</span>
-              </div>
-              {% endif %}
-              <div class="setting-row">
-                <div>
-                  <div class="setting-title">Clear In-Memory Session Data</div>
-                  <div class="setting-desc">Immediately reset session expression counts, averages, and recent log entries on the server and UI.</div>
-                </div>
-                <button id="btn-set-reset" class="btn btn-secondary btn-sm" type="button">Reset Session Data</button>
-              </div>
-              <div class="disclaimer-box" style="margin-top: 0.25rem;">
-                <strong>Responsible Use Policy:</strong> EMOTIX estimates visible facial expression classes (<em>angry, disgust, fear, happy, neutral, sad, surprise</em>) from pixel patterns. It must not be used to infer internal feelings, diagnose mental-health conditions, or make automated high-stakes decisions.
-              </div>
+            <div class="policy-card">
+              <h3>Responsible Use &amp; Privacy Boundaries</h3>
+              <p>
+                EMOTIX estimates visible facial expression configurations across 7 classes from pixel patterns. Outputs are not verified internal feelings or psychological assessments and must never be used for medical inference or automated high-stakes decisions.
+              </p>
+              <p>
+                {% if not model_meta.upload_db_enabled %}
+                Upload database persistence is disabled (<code>EMOTIX_ENABLE_UPLOAD_DB=false</code>). Uploaded photos and live webcam frames are analyzed in memory and discarded immediately after prediction.
+                {% else %}
+                Live webcam frames remain transient in memory and are never persisted. Static image persistence requires explicit opt-in and token authentication.
+                {% endif %}
+              </p>
             </div>
           </article>
         </div>
       </section>
-    </div>
+    </main>
   </div>
 
-  <script src="{{ url_for('static', filename='app.js', v='6') }}"></script>
+  <!-- Server-side session snapshot (CSP-safe JSON data block, non-executable) -->
+  <script id="initial-session-stats" type="application/json">{{ session_stats|tojson }}</script>
+  <script src="{{ url_for('static', filename='app.js', v='7') }}"></script>
 </body>
 </html>

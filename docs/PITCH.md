@@ -1,22 +1,20 @@
-# Hackathon Pitch & Demo Script
+# Demo Overview & Script
 
 ## 1. Elevator Pitch (30 Seconds)
 
-> "Every day, millions of people interact with screens while experiencing hidden stress, sadness, or burnout—yet software remains emotionally blind. **Emotix** uses a Convolutional Neural Network to read facial expressions in real time from a standard camera, turning raw visual signals into empathetic AI actions: adaptive mood-based music and proactive mental-health check-ins when sustained distress is detected."
+> "**Emotix** is a real-time computer-vision console powered by a custom Convolutional Neural Network trained on FER-2013. From a browser camera or uploaded image, it detects faces, classifies 7 visible facial expressions (`Angry`, `Disgust`, `Fear`, `Happy`, `Neutral`, `Sad`, `Surprise`), tracks real per-session expression telemetry, and offers optional expression-matched music suggestions—with privacy-first transient image processing."
 
 ## 2. Key Talking Points
 
-1. **Problem**: Standard AI interfaces ignore non-verbal emotional cues.
-2. **Solution**: Lightweight 4-block CNN trained on 48×48 facial expression data (`Happy`, `Sad`, `Angry`, `Fear`, `Surprise`, `Disgust`, `Neutral`).
-3. **Real-World Impact**:
-   - **Proactive Wellness**: Sliding-window distress tracker detects prolonged negative affect and surfaces calming breathing prompts + verified crisis helplines.
-   - **Mood-Adaptive Media**: Curates music genres and tempos (BPM) tailored to uplift or match the user's current mood.
-4. **Engineering Highlights**: Works both as a live OpenCV desktop runner and a Flask web dashboard with graceful fallback mode for instant demos.
+1. **CNN Vision Pipeline**: 4-block TensorFlow/Keras CNN (`48×48` grayscale ROI) with multi-pass OpenCV Haar Cascade + CLAHE face detection (`67.85%` held-out FER-2013 test accuracy).
+2. **Responsible Presentation**: Explicitly frames predictions as **visible facial-expression classifications** only—never claiming to read a person's actual emotional or psychological condition.
+3. **Privacy-First & Production Hardened**: Consent-gated webcam capture, zero persistence of raw camera frames, Redis-backed rate limiting (`60/min`), strict SHA-256 model artifact verification, and Docker + Render deployment readiness.
+4. **Optional Expression-Adaptive Media**: Maps detected visible expressions to music genres and BPM tracks (`src/emotix/actions.py`).
 
 ## 3. 2-Minute Live Demo Flow
 
-1. Open `http://localhost:5000`.
-2. Show the **Live Camera** tab predicting facial expressions in real time with probability bars.
-3. Point out the **Mood-Based Music Engine** updating tracks and BPM dynamically.
-4. Upload or simulate a sequence of distressed expressions to demonstrate the **Wellness & Distress Monitor** triggering supportive resources.
-5. Click **Reset Session** to show clean state management.
+1. Open the AI Vision Console (`/`).
+2. Start **Live Detection** (accepting the camera consent prompt) to show real-time face bounding boxes, optional landmark overlay, and 7-class confidence scores.
+3. Switch to **Image Analysis** to drag and drop a test image and inspect per-class probabilities and inference latency.
+4. Open **Analytics** to show real, non-fabricated session distribution charts and recent analysis logs.
+5. Click **Clear Session** / **Reset Session Data** to demonstrate instant per-session state reset.

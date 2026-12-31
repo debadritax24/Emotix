@@ -33,10 +33,8 @@ Trained weights (`models/emotix_cnn.keras`, ~56 MB) are excluded from Git via [.
 | `EMOTIX_MODEL_SHA256` | Yes | — | Exact 64-character hex SHA-256 digest of `emotix_cnn.keras` (verified at download and load). |
 | `EMOTIX_MODEL_PATH` | No | `/app/models/emotix_cnn.keras` | Target path inside container. |
 | `EMOTIX_REDIS_URL` | Yes | — | Required `redis://` or `rediss://` URL in production for rate limiting (`60/min`); verified via `PING` at startup. |
-| `EMOTIX_ENABLE_UPLOAD_DB` | No | `false` | Defaults to `false` (all `/api/uploads*` routes return `404`). If `true`, requires `EMOTIX_API_TOKENS`. |
-| `EMOTIX_API_TOKENS` | If upload DB on | `""` | Comma-separated `token:user_id` entries for Bearer-token ownership isolation on `/api/uploads*`. |
-| `EMOTIX_DB_BACKEND` | Yes | `mongodb` in prod | Explicitly set to `mongodb` in `render.yaml` (never silently falls back to SQLite). |
-| `EMOTIX_MONGO_URI` | Yes (with `mongodb`) | — | MongoDB connection string; verified via `ping` at startup and `/api/health`. |
+| `EMOTIX_ENABLE_UPLOAD_DB` | No | `false` | Defaults to `false` (all `/api/uploads*` routes return `404`). If `true`, requires `EMOTIX_API_TOKENS` and a live DB. |
+| `EMOTIX_DB_BACKEND` | Yes | `disabled` in `render.yaml` | Explicitly set to `disabled` for initial public deployment (`mongodb` required if `EMOTIX_ENABLE_UPLOAD_DB=true` in production). |
 | `EMOTIX_CORS_ORIGINS` | No | `""` (same-origin) | Comma-separated allowed origins; leave empty for strict same-origin. |
 | `PORT` | Render sets | `5000` | Port bound by Gunicorn (`--workers 1 --threads 4`). |
 
@@ -85,6 +83,8 @@ Expected: `HTTP/1.1 200 OK` with `"status": "ok"` and `"cnn_loaded": true` (retu
    - `EMOTIX_REDIS_URL` (create a Render Key Value / Redis instance in Singapore or supply an Upstash Redis URL)
    - `EMOTIX_CORS_ORIGINS` (leave blank for same-origin, or set your custom frontend domain `https://your-domain.com`)
 5. Trigger the deploy and watch build/startup logs to confirm `fetch_model.py` verifies the checksum and Gunicorn passes `/api/health`.
+
+> **Optional Upload Persistence**: Initial public deployment ships with `EMOTIX_ENABLE_UPLOAD_DB=false` and `EMOTIX_DB_BACKEND=disabled` (no MongoDB required). If you enable `EMOTIX_ENABLE_UPLOAD_DB=true` later, also set `EMOTIX_DB_BACKEND=mongodb`, `EMOTIX_MONGO_URI`, and `EMOTIX_API_TOKENS` (`token:user_id` pairs).
 
 ---
 

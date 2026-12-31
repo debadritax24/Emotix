@@ -51,25 +51,16 @@ def run_webcam(camera_index: int = 0) -> None:
                 primary = max(predictions, key=lambda p: p.confidence)
                 action = tracker.record(primary.emotion, primary.confidence)
                 vibe = action["recommended_music"]["vibe"]
+                samples = action["expression_window"]["window_samples"]
                 cv2.putText(
                     frame,
-                    f"Music Vibe: {vibe}",
+                    f"Music Vibe: {vibe} (Samples: {samples})",
                     (16, 36),
                     cv2.FONT_HERSHEY_SIMPLEX,
                     0.65,
                     (230, 230, 230),
                     2,
                 )
-                if action["wellness_monitor"]["alert_triggered"]:
-                    cv2.putText(
-                        frame,
-                        "WELLNESS ALERT: Sustained distress detected",
-                        (16, 68),
-                        cv2.FONT_HERSHEY_SIMPLEX,
-                        0.65,
-                        (60, 60, 255),
-                        2,
-                    )
 
             now = time.time()
             fps = 1.0 / max(now - prev_time, 1e-6)

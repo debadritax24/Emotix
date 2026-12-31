@@ -369,14 +369,13 @@ class TestEmotixCore(unittest.TestCase):
             )
             self.assertIsNone(disallowed.headers.get("Access-Control-Allow-Origin"))
 
-            # Homepage sets HttpOnly, SameSite=Lax, Secure cookie and hides upload gallery
+            # Homepage does NOT eagerly issue a session cookie or allocate session state
             home = client_a.get("/")
             self.assertEqual(home.status_code, 200)
             html = home.get_data(as_text=True)
             self.assertNotIn("uploads-gallery", html)
             self.assertNotIn("Suicide & Crisis Lifeline", html)
-            cookies = home.headers.getlist("Set-Cookie")
-            self.assertTrue(any("HttpOnly" in c and "SameSite=Lax" in c and "Secure" in c for c in cookies))
+            self.assertEqual(home.headers.getlist("Set-Cookie"), [])
 
             # Session analytics isolation between Client A and Client B
             up_a = client_a.post(
@@ -386,6 +385,8 @@ class TestEmotixCore(unittest.TestCase):
             )
             self.assertEqual(up_a.status_code, 200)
             self.assertEqual(up_a.get_json()["session_stats"]["total_predictions"], 1)
+            cookies = up_a.headers.getlist("Set-Cookie")
+            self.assertTrue(any("HttpOnly" in c and "SameSite=Lax" in c and "Secure" in c for c in cookies))
 
             up_b = client_b.post(
                 "/api/predict",
@@ -493,6 +494,49 @@ class TestEmotixCore(unittest.TestCase):
                 1,
             )
 
+            # Invalid ?limit= values must return 400 instead of 500
+            for bad_limit in ("abc", "0", "-5"):
+                bad_lim_resp = alice.get(
+                    f"/api/uploads?limit={bad_limit}",
+                    headers={"Authorization": "Bearer tok_alice"},
+                )
+                self.assertEqual(bad_lim_resp.status_code, 400)
+
+        # 3. Require token:user_id format and non-empty tokens in prod when upload DB is enabled
+        with _temp_env(
+            EMOTIX_ENV="development",
+            EMOTIX_DEMO_FALLBACK="true",
+            EMOTIX_ENABLE_UPLOAD_DB="true",
+            EMOTIX_DB_BACKEND="sqlite",
+            EMOTIX_API_TOKENS="token_without_colon",
+            EMOTIX_REDIS_URL=None,
+        ):
+            with self.assertRaises(ValueError):
+                app_module.create_app()
+
+        with _mini_redis_server() as redis_url, _temp_env(
+            EMOTIX_ENV="production",
+            SECRET_KEY="test-prod-secret-key-32bytes-min",
+            EMOTIX_REDIS_URL=redis_url,
+            EMOTIX_ENABLE_UPLOAD_DB="true",
+            EMOTIX_DB_BACKEND="disabled",
+            EMOTIX_API_TOKENS="tok_alice:alice",
+        ):
+            with self.assertRaises(RuntimeError):
+                app_module.create_app()
+
+        with _mini_redis_server() as redis_url, _temp_env(
+            EMOTIX_ENV="production",
+            SECRET_KEY="test-prod-secret-key-32bytes-min",
+            EMOTIX_REDIS_URL=redis_url,
+            EMOTIX_ENABLE_UPLOAD_DB="true",
+            EMOTIX_DB_BACKEND="mongodb",
+            EMOTIX_MONGO_URI=None,
+            EMOTIX_API_TOKENS="",
+        ):
+            with self.assertRaises(RuntimeError):
+                app_module.create_app()
+
     def test_frontend_js_has_no_innerhtml_xss_sink(self) -> None:
         js_code = (ROOT_DIR / "static" / "app.js").read_text(encoding="utf-8")
         self.assertNotIn("innerHTML", js_code)
@@ -591,6 +635,82 @@ class TestEmotixCore(unittest.TestCase):
                 c2.post("/api/reset", environ_base={"REMOTE_ADDR": "10.0.0.77"}).status_code,
                 429,
             )
+
+    def test_disabled_db_startup_health_headers_session_eviction_and_redis_503(self) -> None:
+        import app as app_module
+
+        # 1. Production startup succeeds with EMOTIX_ENABLE_UPLOAD_DB=false, EMOTIX_DB_BACKEND=disabled, no MongoDB
+        with _mini_redis_server() as redis_url, _temp_env(
+            EMOTIX_ENV="production",
+            SECRET_KEY="test-prod-secret-key-32bytes-min",
+            EMOTIX_REDIS_URL=redis_url,
+            EMOTIX_ENABLE_UPLOAD_DB="false",
+            EMOTIX_DB_BACKEND="disabled",
+            EMOTIX_MONGO_URI=None,
+            EMOTIX_MODEL_SHA256=None,
+        ):
+            prod_app = app_module.create_app()
+            ext = prod_app.extensions["emotix"]
+            self.assertIsNone(ext["db"])
+            client = prod_app.test_client()
+
+            # Health reports database disabled & not required
+            health_resp = client.get("/api/health")
+            health_json = health_resp.get_json()
+            self.assertEqual(health_json["storage_backend"], "disabled")
+            self.assertEqual(
+                health_json["checks"]["database"],
+                {"required": False, "backend": "disabled", "ok": True},
+            )
+            self.assertIn("Content-Security-Policy", health_resp.headers)
+            self.assertEqual(health_resp.headers.get("X-Content-Type-Options"), "nosniff")
+
+            # Active prediction allocates a session and sets Cache-Control: no-store
+            pred_resp = client.post(
+                "/api/predict",
+                data={"image": (io.BytesIO(_make_sample_png_bytes(48, 48)), "ok.png"), "source": "upload"},
+                content_type="multipart/form-data",
+            )
+            self.assertEqual(pred_resp.status_code, 200)
+            self.assertEqual(pred_resp.headers.get("Cache-Control"), "no-store, max-age=0")
+            self.assertEqual(len(ext["session_store"]._sessions), 1)
+
+            # 600 bot GET / or POST /api/reset calls without session must NOT allocate or evict active session
+            anon_client = prod_app.test_client()
+            for _ in range(600):
+                self.assertEqual(anon_client.get("/").status_code, 200)
+            self.assertEqual(len(ext["session_store"]._sessions), 1)
+
+            # Verify active user's session still retains its 1 prediction
+            reset_resp = client.post("/api/reset")
+            self.assertEqual(reset_resp.status_code, 200)
+            self.assertEqual(reset_resp.headers.get("Cache-Control"), "no-store, max-age=0")
+            self.assertEqual(reset_resp.get_json()["session_stats"]["total_predictions"], 0)
+
+        # 2. If Redis drops after startup, /api/predict returns structured HTTP 503 instead of 500
+        srv_cm = _mini_redis_server()
+        redis_url = srv_cm.__enter__()
+        try:
+            with _temp_env(
+                EMOTIX_ENV="development",
+                EMOTIX_DEMO_FALLBACK="true",
+                EMOTIX_REDIS_URL=redis_url,
+                EMOTIX_ENABLE_UPLOAD_DB="false",
+            ):
+                app_redis = app_module.create_app()
+        finally:
+            srv_cm.__exit__(None, None, None)
+
+        # Redis server is now shut down; request must fail safely with HTTP 503
+        c_down = app_redis.test_client()
+        b64 = base64.b64encode(_make_sample_png_bytes(48, 48)).decode()
+        down_resp = c_down.post(
+            "/api/predict",
+            json={"image_base64": f"data:image/png;base64,{b64}", "source": "camera"},
+        )
+        self.assertEqual(down_resp.status_code, 503)
+        self.assertIn("unavailable", down_resp.get_json()["error"].lower())
+        self.assertEqual(down_resp.headers.get("Cache-Control"), "no-store, max-age=0")
 
     def test_fetch_model_atomic_download_and_sha256_verification(self) -> None:
         from scripts.fetch_model import compute_sha256, fetch_model

@@ -28,7 +28,7 @@ if str(SRC_DIR) not in sys.path:
     sys.path.insert(0, str(SRC_DIR))
 
 import redis as redis_lib
-from flask import Flask, Response, jsonify, render_template, request, session
+from flask import Flask, Response, jsonify, make_response, render_template, request, session
 from flask_cors import CORS
 from flask_limiter import Limiter
 from flask_limiter.util import get_remote_address
@@ -45,6 +45,19 @@ MAX_IMAGE_WIDTH = 4096
 MAX_IMAGE_HEIGHT = 4096
 MAX_IMAGE_PIXELS = 16_000_000
 MAX_SESSIONS = 512
+
+CONTENT_SECURITY_POLICY = (
+    "default-src 'self'; "
+    "script-src 'self'; "
+    "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; "
+    "font-src 'self' https://fonts.gstatic.com; "
+    "img-src 'self' blob: data:; "
+    "connect-src 'self'; "
+    "media-src 'self' mediastream: blob:; "
+    "object-src 'none'; "
+    "frame-ancestors 'none'; "
+    "base-uri 'self'"
+)
 
 FORMAT_TO_MIME: dict[str, str] = {
     "JPEG": "image/jpeg",
@@ -137,6 +150,13 @@ class SessionStateStore:
             OrderedDict()
         )
 
+    def peek(self, sid: str | None) -> tuple[SessionAnalytics, MoodSessionTracker] | None:
+        """Return existing session state without creating or evicting entries."""
+        if not sid:
+            return None
+        with self._lock:
+            return self._sessions.get(sid)
+
     def get(self, sid: str) -> tuple[SessionAnalytics, MoodSessionTracker]:
         with self._lock:
             if sid in self._sessions:
@@ -150,19 +170,23 @@ class SessionStateStore:
 
 
 def _parse_api_tokens(raw_tokens: str) -> dict[str, str]:
-    """Parse 'token:user_id,token2:user2' into {token: user_id}."""
+    """Parse 'token:user_id,token2:user2' strictly requiring token:user_id format."""
     mapping: dict[str, str] = {}
     for entry in raw_tokens.split(","):
         item = entry.strip()
         if not item:
             continue
-        if ":" in item:
-            token, user_id = item.split(":", 1)
-            token, user_id = token.strip(), user_id.strip()
-        else:
-            token, user_id = item, "api-user"
-        if token and user_id:
-            mapping[token] = user_id
+        if ":" not in item:
+            raise ValueError(
+                "Invalid EMOTIX_API_TOKENS entry; each entry must use 'token:user_id' format."
+            )
+        token, user_id = item.split(":", 1)
+        token, user_id = token.strip(), user_id.strip()
+        if not token or not user_id:
+            raise ValueError(
+                "Invalid EMOTIX_API_TOKENS entry; token and user_id must both be non-empty."
+            )
+        mapping[token] = user_id
     return mapping
 
 
@@ -289,10 +313,16 @@ def create_app() -> Flask:
         )
 
     rate_storage_uri, redis_client = _configure_redis(is_prod)
+    limiter_storage_options = (
+        {"socket_connect_timeout": 2, "socket_timeout": 2}
+        if rate_storage_uri.startswith(("redis://", "rediss://"))
+        else {}
+    )
     limiter = Limiter(
         key_func=get_remote_address,
         app=flask_app,
         storage_uri=rate_storage_uri,
+        storage_options=limiter_storage_options,
         default_limits=[],
     )
 
@@ -302,9 +332,20 @@ def create_app() -> Flask:
     db_backend_env = os.getenv("EMOTIX_DB_BACKEND", "").strip().lower()
     if is_prod and db_backend_env == "sqlite":
         raise RuntimeError("SQLite backend is not allowed in production mode.")
+
     db: EmotixDatabase | MongoEmotixDatabase | None = None
-    if upload_db_enabled or db_backend_env == "mongodb":
+    if upload_db_enabled:
         db = create_database()
+        if db is None:
+            raise RuntimeError(
+                "EMOTIX_DB_BACKEND cannot be 'disabled' when EMOTIX_ENABLE_UPLOAD_DB=true."
+            )
+
+    api_tokens = _parse_api_tokens(os.getenv("EMOTIX_API_TOKENS", ""))
+    if is_prod and upload_db_enabled and not api_tokens:
+        raise RuntimeError(
+            "EMOTIX_API_TOKENS must be set when EMOTIX_ENABLE_UPLOAD_DB=true in production."
+        )
 
     predictor = EmotionPredictor()
     session_store = SessionStateStore()
@@ -316,7 +357,7 @@ def create_app() -> Flask:
         "redis_client": redis_client,
         "upload_db_enabled": upload_db_enabled,
         "db": db,
-        "api_tokens": _parse_api_tokens(os.getenv("EMOTIX_API_TOKENS", "")),
+        "api_tokens": api_tokens,
     }
 
     def _ext() -> dict[str, Any]:
@@ -375,6 +416,10 @@ def create_app() -> Flask:
     @flask_app.after_request
     def apply_security_headers(response: Response) -> Response:
         response.headers.setdefault("X-Content-Type-Options", "nosniff")
+        response.headers.setdefault("Content-Security-Policy", CONTENT_SECURITY_POLICY)
+        if request.path.startswith(("/api/predict", "/api/uploads", "/api/reset")):
+            response.headers["Cache-Control"] = "no-store, max-age=0"
+            response.headers["Pragma"] = "no-cache"
         return response
 
     @flask_app.errorhandler(413)
@@ -385,17 +430,27 @@ def create_app() -> Flask:
     def ratelimit_exceeded(_err):
         return jsonify({"error": "Rate limit exceeded. Maximum 60 requests per minute."}), 429
 
+    @flask_app.errorhandler(redis_lib.exceptions.RedisError)
+    def redis_unavailable(_err):
+        resp = make_response(
+            jsonify({"error": "Rate limiter backend unavailable. Please retry shortly."}),
+            503,
+        )
+        resp.headers["Cache-Control"] = "no-store, max-age=0"
+        return resp
+
     @flask_app.get("/")
     def index():
-        """Render the EMOTIX AI facial-expression console."""
-        analytics, _ = _get_caller_state()
+        """Render the EMOTIX AI facial-expression console without allocating session state."""
         ext = _ext()
+        existing = ext["session_store"].peek(session.get("sid"))
+        stats = existing[0].snapshot() if existing is not None else SessionAnalytics().snapshot()
         return render_template(
             "index.html",
             emotions=list(EMOTION_LABELS),
             cnn_loaded=ext["predictor"].is_cnn_loaded,
             model_meta=_model_metadata(),
-            session_stats=analytics.snapshot(),
+            session_stats=stats,
         )
 
     @flask_app.get("/api/health")
@@ -573,7 +628,15 @@ def create_app() -> Flask:
         if owner_id is None:
             return jsonify({"error": "Authentication required."}), 401
 
-        limit = min(max(int(request.args.get("limit", "24")), 1), 100)
+        raw_limit = request.args.get("limit", "24")
+        try:
+            limit = int(raw_limit)
+        except (TypeError, ValueError):
+            return jsonify({"error": "Invalid limit parameter; expected positive integer."}), 400
+        if limit <= 0:
+            return jsonify({"error": "Invalid limit parameter; expected positive integer."}), 400
+        limit = min(limit, 100)
+
         items = ext["db"].list_uploads(owner_id=owner_id, limit=limit)
         return jsonify(
             {
@@ -639,7 +702,10 @@ def create_app() -> Flask:
     @limiter.limit("60 per minute")
     def reset_session():
         """Reset only the caller's session analytics and expression window."""
-        analytics, tracker = _get_caller_state()
+        existing = _ext()["session_store"].peek(session.get("sid"))
+        if existing is None:
+            return jsonify({"status": "reset", "session_stats": SessionAnalytics().snapshot()})
+        analytics, tracker = existing
         tracker.reset()
         analytics.reset()
         return jsonify({"status": "reset", "session_stats": analytics.snapshot()})

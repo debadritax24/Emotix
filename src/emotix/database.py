@@ -353,12 +353,15 @@ class MongoEmotixDatabase:
         return int(self._collection.count_documents({"owner_id": owner_id}))
 
 
-def create_database() -> EmotixDatabase | MongoEmotixDatabase:
+def create_database() -> EmotixDatabase | MongoEmotixDatabase | None:
     """Select MongoDB or SQLite strictly without silent fallback on failure."""
     is_prod = os.getenv("EMOTIX_ENV", "").strip().lower() == "production"
     default_backend = "mongodb" if is_prod else "auto"
     backend = os.getenv("EMOTIX_DB_BACKEND", default_backend).strip().lower()
     mongo_uri = os.getenv("EMOTIX_MONGO_URI", "").strip()
+
+    if backend == "disabled":
+        return None
 
     if backend == "sqlite":
         if is_prod:
@@ -371,6 +374,8 @@ def create_database() -> EmotixDatabase | MongoEmotixDatabase:
     if backend == "auto":
         if mongo_uri:
             return MongoEmotixDatabase(mongo_uri=mongo_uri)
+        if is_prod:
+            raise RuntimeError("EMOTIX_MONGO_URI must be set in production when database is enabled.")
         return EmotixDatabase()
 
     raise ValueError(f"Unsupported EMOTIX_DB_BACKEND value: {backend!r}")

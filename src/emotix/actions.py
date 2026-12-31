@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections import Counter, deque
 from dataclasses import dataclass, field
+import threading
 from typing import Any
 
 from emotix.config import ActionConfig
@@ -84,26 +85,32 @@ class MoodSessionTracker:
 
     config: ActionConfig = field(default_factory=ActionConfig)
     _history: deque[str] = field(init=False)
+    _lock: threading.RLock = field(init=False)
 
     def __post_init__(self) -> None:
         self._history = deque(maxlen=self.config.history_window_size)
+        self._lock = threading.RLock()
 
     def record(self, emotion: str, confidence: float) -> dict[str, Any]:
         """Record a visible expression prediction and return music suggestions."""
-        if confidence >= self.config.min_confidence_for_action:
-            self._history.append(emotion)
+        with self._lock:
+            if confidence >= self.config.min_confidence_for_action:
+                self._history.append(emotion)
 
-        playlist = MOOD_PLAYLISTS.get(emotion, MOOD_PLAYLISTS["Neutral"])
+            playlist = MOOD_PLAYLISTS.get(emotion, MOOD_PLAYLISTS["Neutral"])
+            history_snapshot = list(self._history)
+
         return {
             "recommended_music": playlist,
             "expression_window": {
-                "window_samples": len(self._history),
+                "window_samples": len(history_snapshot),
                 "window_capacity": self.config.history_window_size,
-                "recent_expressions": list(self._history),
-                "expression_counts": dict(Counter(self._history)),
+                "recent_expressions": history_snapshot,
+                "expression_counts": dict(Counter(history_snapshot)),
             },
         }
 
     def reset(self) -> None:
         """Clear recorded session expression history."""
-        self._history.clear()
+        with self._lock:
+            self._history.clear()

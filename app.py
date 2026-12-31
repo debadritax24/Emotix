@@ -34,6 +34,7 @@ from flask_limiter import Limiter
 from flask_limiter.util import get_remote_address
 from PIL import Image, UnidentifiedImageError
 from werkzeug.middleware.proxy_fix import ProxyFix
+from werkzeug.utils import secure_filename
 
 from emotix.actions import MoodSessionTracker
 from emotix.config import EMOTION_LABELS
@@ -71,9 +72,10 @@ Image.MAX_IMAGE_PIXELS = MAX_IMAGE_PIXELS
 
 
 class SessionAnalytics:
-    """In-memory per-browser-session analytics from observed predictions."""
+    """Thread-safe in-memory per-browser-session analytics from observed predictions."""
 
     def __init__(self, max_entries: int = 50) -> None:
+        self._lock = threading.RLock()
         self.counts: dict[str, int] = {label: 0 for label in EMOTION_LABELS}
         self.total_predictions: int = 0
         self.total_confidence: float = 0.0
@@ -89,12 +91,6 @@ class SessionAnalytics:
         face_detected: bool,
         processing_ms: float,
     ) -> dict[str, Any]:
-        if emotion in self.counts:
-            self.counts[emotion] += 1
-        self.total_predictions += 1
-        self.total_confidence += confidence
-        self.total_latency_ms += processing_ms
-
         entry = {
             "timestamp": datetime.now(timezone.utc).isoformat(timespec="seconds"),
             "expression": emotion,
@@ -104,40 +100,48 @@ class SessionAnalytics:
             "face_detected": face_detected,
             "processing_ms": processing_ms,
         }
-        self.history.appendleft(entry)
-        return self.snapshot()
+        with self._lock:
+            if emotion in self.counts:
+                self.counts[emotion] += 1
+            self.total_predictions += 1
+            self.total_confidence += confidence
+            self.total_latency_ms += processing_ms
+            self.history.appendleft(entry)
+            return self.snapshot()
 
     def snapshot(self) -> dict[str, Any]:
-        avg_conf = (
-            round(self.total_confidence / self.total_predictions, 4)
-            if self.total_predictions > 0
-            else 0.0
-        )
-        avg_ms = (
-            round(self.total_latency_ms / self.total_predictions, 1)
-            if self.total_predictions > 0
-            else 0.0
-        )
-        dominant = (
-            max(self.counts, key=lambda k: self.counts[k])
-            if self.total_predictions > 0
-            else None
-        )
-        return {
-            "total_predictions": self.total_predictions,
-            "dominant_expression": dominant,
-            "avg_confidence": avg_conf,
-            "avg_processing_ms": avg_ms,
-            "counts": dict(self.counts),
-            "recent_sessions": list(self.history),
-        }
+        with self._lock:
+            avg_conf = (
+                round(self.total_confidence / self.total_predictions, 4)
+                if self.total_predictions > 0
+                else 0.0
+            )
+            avg_ms = (
+                round(self.total_latency_ms / self.total_predictions, 1)
+                if self.total_predictions > 0
+                else 0.0
+            )
+            dominant = (
+                max(self.counts, key=lambda k: self.counts[k])
+                if self.total_predictions > 0
+                else None
+            )
+            return {
+                "total_predictions": self.total_predictions,
+                "dominant_expression": dominant,
+                "avg_confidence": avg_conf,
+                "avg_processing_ms": avg_ms,
+                "counts": dict(self.counts),
+                "recent_sessions": list(self.history),
+            }
 
     def reset(self) -> None:
-        self.counts = {label: 0 for label in EMOTION_LABELS}
-        self.total_predictions = 0
-        self.total_confidence = 0.0
-        self.total_latency_ms = 0.0
-        self.history.clear()
+        with self._lock:
+            self.counts = {label: 0 for label in EMOTION_LABELS}
+            self.total_predictions = 0
+            self.total_confidence = 0.0
+            self.total_latency_ms = 0.0
+            self.history.clear()
 
 
 class SessionStateStore:
@@ -186,6 +190,8 @@ def _parse_api_tokens(raw_tokens: str) -> dict[str, str]:
             raise ValueError(
                 "Invalid EMOTIX_API_TOKENS entry; token and user_id must both be non-empty."
             )
+        if token in mapping:
+            raise ValueError("Duplicate token detected in EMOTIX_API_TOKENS.")
         mapping[token] = user_id
     return mapping
 
@@ -304,7 +310,7 @@ def create_app() -> Flask:
     flask_app.wsgi_app = ProxyFix(flask_app.wsgi_app, x_for=1, x_proto=1, x_host=1)  # type: ignore[method-assign]
 
     raw_origins = os.getenv("EMOTIX_CORS_ORIGINS", "").strip()
-    allowed_origins = [o.strip() for o in raw_origins.split(",") if o.strip()]
+    allowed_origins = [o.strip().rstrip("/") for o in raw_origins.split(",") if o.strip()]
     if allowed_origins:
         CORS(
             flask_app,
@@ -413,6 +419,19 @@ def create_app() -> Flask:
             "storage_backend": active_db.backend_name if active_db is not None else "disabled",
         }
 
+    @flask_app.before_request
+    def enforce_same_origin_mutations():
+        """Block untrusted cross-origin state-changing API requests before handlers run."""
+        if request.method not in {"POST", "PUT", "PATCH", "DELETE"}:
+            return None
+        origin = (request.headers.get("Origin") or "").strip().rstrip("/")
+        if not origin or not request.path.startswith("/api/"):
+            return None
+        same_origin = request.host_url.rstrip("/")
+        if origin == same_origin or origin in allowed_origins:
+            return None
+        return jsonify({"error": "Cross-origin state-changing request rejected."}), 403
+
     @flask_app.after_request
     def apply_security_headers(response: Response) -> Response:
         response.headers.setdefault("X-Content-Type-Options", "nosniff")
@@ -511,8 +530,10 @@ def create_app() -> Flask:
         if "image" in request.files:
             uploaded = request.files["image"]
             image_bytes = uploaded.read()
-            filename = uploaded.filename or "upload.jpg"
-            source = request.form.get("source", "upload")
+            cleaned_name = secure_filename(Path(uploaded.filename or "").name)
+            filename = (cleaned_name or "upload.jpg")[:128]
+            raw_source = request.form.get("source", "upload")
+            source = raw_source if raw_source in {"upload", "camera"} else "upload"
             require_face = request.form.get("require_face", "false").lower() == "true"
             save_to_db = (
                 ext["upload_db_enabled"]
@@ -524,7 +545,8 @@ def create_app() -> Flask:
             if not isinstance(payload, dict):
                 return jsonify({"error": "Invalid JSON body."}), 400
             data_url = payload.get("image_base64", "")
-            source = payload.get("source", "camera")
+            raw_source = payload.get("source", "camera")
+            source = raw_source if isinstance(raw_source, str) and raw_source in {"upload", "camera"} else "camera"
             require_face = bool(payload.get("require_face", False))
             save_to_db = (
                 ext["upload_db_enabled"]
@@ -568,7 +590,8 @@ def create_app() -> Flask:
                 require_face=require_face,
             )
         except Exception as exc:
-            return jsonify({"error": f"Failed to process image: {exc}"}), 400
+            flask_app.logger.warning("Prediction processing error: %s", exc)
+            return jsonify({"error": "Failed to decode or process image."}), 400
         processing_ms = round((time.perf_counter() - started) * 1000, 1)
 
         if prediction is None:
@@ -661,7 +684,10 @@ def create_app() -> Flask:
         if result is None:
             return jsonify({"error": "Upload not found"}), 404
         raw_bytes, mime = result
-        return Response(raw_bytes, mimetype=mime)
+        safe_mime = mime if mime in FORMAT_TO_MIME.values() else "application/octet-stream"
+        resp = Response(raw_bytes, mimetype=safe_mime)
+        resp.headers["Content-Disposition"] = "inline"
+        return resp
 
     @flask_app.delete("/api/uploads/<string:record_id>")
     @limiter.limit("60 per minute")

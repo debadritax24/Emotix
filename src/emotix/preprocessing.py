@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import io
+import threading
 from dataclasses import dataclass
 from typing import Any
 
@@ -33,6 +34,7 @@ class FacePreprocessor:
         self._cascades: list[tuple[Any, int]] = []
         self._profile_cascade: Any = None
         self._cv2: Any = None
+        self._detect_lock = threading.Lock()
         self._init_opencv()
 
     def _init_opencv(self) -> None:
@@ -94,54 +96,54 @@ class FacePreprocessor:
         min_dim = max(24, min(sh, sw) // 10)
 
         detections: Any = ()
-        for cascade, min_neighbors in self._cascades:
-            try:
-                detections = cascade.detectMultiScale(
-                    gray,
-                    scaleFactor=1.1,
-                    minNeighbors=min_neighbors,
-                    minSize=(min_dim, min_dim),
-                )
-            except cv2.error:
-                detections = ()
-            if len(detections) > 0:
-                break
+        with self._detect_lock:
+            for cascade, min_neighbors in self._cascades:
+                try:
+                    detections = cascade.detectMultiScale(
+                        gray,
+                        scaleFactor=1.1,
+                        minNeighbors=min_neighbors,
+                        minSize=(min_dim, min_dim),
+                    )
+                except cv2.error:
+                    detections = ()
+                if len(detections) > 0:
+                    break
 
-        # Fallback to profile face detection (normal + horizontally flipped)
-        if len(detections) == 0 and self._profile_cascade is not None:
-            try:
-                detections = self._profile_cascade.detectMultiScale(
-                    gray,
-                    scaleFactor=1.1,
-                    minNeighbors=3,
-                    minSize=(min_dim, min_dim),
-                )
-                if len(detections) == 0:
-                    flipped = cv2.flip(gray, 1)
-                    f_det = self._profile_cascade.detectMultiScale(
-                        flipped,
+            # Fallback to profile face detection (normal + horizontally flipped)
+            if len(detections) == 0 and self._profile_cascade is not None:
+                try:
+                    detections = self._profile_cascade.detectMultiScale(
+                        gray,
                         scaleFactor=1.1,
                         minNeighbors=3,
                         minSize=(min_dim, min_dim),
                     )
-                    if len(f_det) > 0:
-                        detections = [
-                            (sw - int(x) - int(bw), int(y), int(bw), int(bh))
-                            for (x, y, bw, bh) in f_det
-                        ]
-            except cv2.error:
-                detections = ()
+                    if len(detections) == 0:
+                        flipped = cv2.flip(gray, 1)
+                        f_det = self._profile_cascade.detectMultiScale(
+                            flipped,
+                            scaleFactor=1.1,
+                            minNeighbors=3,
+                            minSize=(min_dim, min_dim),
+                        )
+                        if len(f_det) > 0:
+                            detections = [
+                                (sw - int(x) - int(bw), int(y), int(bw), int(bh))
+                                for (x, y, bw, bh) in f_det
+                            ]
+                except cv2.error:
+                    detections = ()
 
         inv = 1.0 / scale
-        return [
-            FaceRegion(
-                max(0, int(round(x * inv))),
-                max(0, int(round(y * inv))),
-                min(w, int(round(bw * inv))),
-                min(h, int(round(bh * inv))),
-            )
-            for (x, y, bw, bh) in detections
-        ]
+        regions: list[FaceRegion] = []
+        for x, y, bw, bh in detections:
+            rx = max(0, min(w - 1, int(round(x * inv))))
+            ry = max(0, min(h - 1, int(round(y * inv))))
+            rw = max(1, min(w - rx, int(round(bw * inv))))
+            rh = max(1, min(h - ry, int(round(bh * inv))))
+            regions.append(FaceRegion(rx, ry, rw, rh))
+        return regions
 
     def prepare_face_array(self, frame_bgr: Any, region: FaceRegion) -> Any:
         """Crop, resize, and normalize a face ROI for CNN inference."""
@@ -150,6 +152,8 @@ class FacePreprocessor:
         cv2 = self._cv2
         gray = cv2.cvtColor(frame_bgr, cv2.COLOR_BGR2GRAY)
         roi = gray[region.y : region.y + region.height, region.x : region.x + region.width]
+        if roi.size == 0:
+            roi = gray
         resized = cv2.resize(roi, self.config.image_size, interpolation=cv2.INTER_AREA)
         normalized = resized.astype("float32") / 255.0
         return np.expand_dims(np.expand_dims(normalized, axis=-1), axis=0)

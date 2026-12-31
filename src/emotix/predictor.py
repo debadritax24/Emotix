@@ -226,12 +226,18 @@ class EmotionPredictor:
         mode: str,
         face_detected: bool = True,
     ) -> EmotionPrediction:
-        dominant = max(probs, key=lambda k: probs[k])
+        import math
+
+        clean_probs = {
+            k: (float(v) if math.isfinite(float(v)) else 0.0)
+            for k, v in probs.items()
+        }
+        dominant = max(clean_probs, key=lambda k: clean_probs[k])
         return EmotionPrediction(
             emotion=dominant,
-            confidence=probs[dominant],
+            confidence=clean_probs[dominant],
             emoji=EMOTION_EMOJIS.get(dominant, "🙂"),
-            probabilities=probs,
+            probabilities=clean_probs,
             face=region,
             mode=mode,
             face_detected=face_detected,

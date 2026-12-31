@@ -941,6 +941,99 @@ class TestEmotixCore(unittest.TestCase):
                 re.search(r"<[^>]*\son(?:click|change|load|error|submit|input)\s*=", html, re.IGNORECASE)
             )
 
+    def test_bug_hunt_security_concurrency_and_sanitization(self) -> None:
+        import numpy as np
+        import app as app_module
+        from emotix.preprocessing import FacePreprocessor, FaceRegion
+
+        # 1. Duplicate tokens in EMOTIX_API_TOKENS must be rejected
+        with _temp_env(
+            EMOTIX_ENV="development",
+            EMOTIX_DEMO_FALLBACK="true",
+            EMOTIX_ENABLE_UPLOAD_DB="true",
+            EMOTIX_DB_BACKEND="sqlite",
+            EMOTIX_API_TOKENS="dup_tok:alice,dup_tok:bob",
+            EMOTIX_REDIS_URL=None,
+        ):
+            with self.assertRaises(ValueError):
+                app_module.create_app()
+
+        # 2. Cross-origin POST /api/reset blocked (403); source/filename sanitized; error paths redacted
+        with tempfile.TemporaryDirectory() as tmpdir, _temp_env(
+            EMOTIX_ENV="development",
+            EMOTIX_DEMO_FALLBACK="true",
+            EMOTIX_ENABLE_UPLOAD_DB="true",
+            EMOTIX_DB_BACKEND="sqlite",
+            EMOTIX_DB_PATH=str(Path(tmpdir) / "bh.db"),
+            EMOTIX_API_TOKENS="tok_alice:alice",
+            EMOTIX_REDIS_URL=None,
+        ):
+            test_app = app_module.create_app()
+            client = test_app.test_client()
+
+            evil_reset = client.post("/api/reset", headers={"Origin": "https://evil.example"})
+            self.assertEqual(evil_reset.status_code, 403)
+
+            b64 = base64.b64encode(_make_sample_png_bytes(48, 48)).decode()
+            weird_src = client.post(
+                "/api/predict",
+                json={"image_base64": f"data:image/png;base64,{b64}", "source": {"nested": "x"}},
+            )
+            self.assertEqual(weird_src.status_code, 200)
+            self.assertEqual(
+                weird_src.get_json()["session_stats"]["recent_sessions"][0]["source"],
+                "camera",
+            )
+
+            sample = _make_sample_png_bytes(48, 48)
+            saved = client.post(
+                "/api/predict",
+                headers={"Authorization": "Bearer tok_alice"},
+                data={
+                    "image": (io.BytesIO(sample), "../../etc/passwd_<script>.png"),
+                    "source": "upload",
+                    "save_to_db": "true",
+                },
+                content_type="multipart/form-data",
+            )
+            self.assertEqual(saved.status_code, 200)
+            listed = client.get("/api/uploads", headers={"Authorization": "Bearer tok_alice"})
+            stored_name = listed.get_json()["uploads"][0]["filename"]
+            self.assertNotIn("/", stored_name)
+            self.assertNotIn("..", stored_name)
+            self.assertNotIn("\r", stored_name)
+
+        # 3. Concurrent SessionAnalytics + MoodSessionTracker access under multi-threading
+        analytics = app_module.SessionAnalytics(max_entries=20)
+        tracker = MoodSessionTracker()
+        errors: list[Exception] = []
+
+        def worker(idx: int) -> None:
+            try:
+                for step in range(40):
+                    emo = EMOTION_LABELS[(idx + step) % len(EMOTION_LABELS)]
+                    analytics.record(emo, 0.8, "demo-heuristic", "camera", True, 5.0)
+                    tracker.record(emo, 0.8)
+                    snap = analytics.snapshot()
+                    assert snap["total_predictions"] >= sum(snap["counts"].values()) - 200
+            except Exception as exc:
+                errors.append(exc)
+
+        threads = [threading.Thread(target=worker, args=(i,)) for i in range(6)]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join()
+        self.assertEqual(errors, [])
+        self.assertEqual(analytics.snapshot()["total_predictions"], 240)
+
+        # 4. Out-of-bounds FaceRegion never crashes prepare_face_array if OpenCV is installed
+        prep = FacePreprocessor()
+        if prep.has_opencv:
+            frame = np.zeros((48, 48, 3), dtype=np.uint8)
+            tensor = prep.prepare_face_array(frame, FaceRegion(x=100, y=100, width=10, height=10))
+            self.assertEqual(tensor.shape, (1, 48, 48, 1))
+
 
 if __name__ == "__main__":
     unittest.main()

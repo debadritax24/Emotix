@@ -82,6 +82,8 @@ def fetch_model(
     )
 
     url, sha_expected = _validate_inputs(raw_url, raw_sha)
+    if target.exists() and target.is_dir():
+        raise ValueError(f"EMOTIX_MODEL_PATH points to a directory, expected file: {target}")
     target.parent.mkdir(parents=True, exist_ok=True)
 
     # Reuse an existing artifact only if it passes both format and SHA-256 verification
@@ -105,6 +107,9 @@ def fetch_model(
         req = urllib.request.Request(url, headers={"User-Agent": "emotix-fetch-model/1.0"})
         digest = hashlib.sha256()
         with urllib.request.urlopen(req, timeout=timeout) as resp, tmp_path.open("wb") as out:
+            final_scheme = urllib.parse.urlparse(resp.geturl()).scheme.lower()
+            if final_scheme not in {"http", "https"}:
+                raise RuntimeError(f"Unsupported redirect scheme: {final_scheme}")
             if getattr(resp, "status", 200) >= 400:
                 raise RuntimeError(f"HTTP error {resp.status} downloading model")
             while True:

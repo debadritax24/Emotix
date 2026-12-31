@@ -55,6 +55,7 @@
     cameraConsentGranted: false,
     uploadedFile: null,
     uploadObjectUrl: null,
+    galleryObjectUrls: [],
     lastUploadPrediction: null,
     lastLiveFace: null,
     lastHealth: null,
@@ -346,7 +347,13 @@
     }
 
     try {
-      state.stream = await navigator.mediaDevices.getUserMedia({ video: true });
+      const acquiredStream = await navigator.mediaDevices.getUserMedia({ video: true });
+      if (state.activeView !== "live") {
+        acquiredStream.getTracks().forEach((t) => t.stop());
+        setLiveBadge("Idle");
+        return;
+      }
+      state.stream = acquiredStream;
       state.isPaused = false;
       liveVideo.srcObject = state.stream;
       await liveVideo.play().catch(() => {});
@@ -462,6 +469,9 @@
       }
 
       document.getElementById("live-latency").textContent = `Latency: ${data.processing_ms} ms`;
+      if (!state.isPaused && state.stream) {
+        setLiveBadge("Streaming", "is-active");
+      }
 
       if (!data.face_detected || !data.prediction) {
         state.lastLiveFace = null;
@@ -473,6 +483,7 @@
         document.getElementById("live-pred-margin").textContent = "Margin: —";
         document.getElementById("live-pred-summary").textContent =
           "No frontal face bounding box found in frame. Adjust lighting or camera angle.";
+        renderRankedProbabilityBars("live-prob-bars", "data-live-label", null);
         if (data.session_stats) renderSessionStats(data.session_stats);
         return;
       }
@@ -542,7 +553,10 @@
     savePrefs();
     if (!prefConsent.checked) liveConsentGate.classList.add("hidden");
   });
-  window.addEventListener("pagehide", stopCamera);
+  window.addEventListener("pagehide", () => {
+    stopCamera();
+    revokeGalleryUrls();
+  });
 
   // Image Analysis (Drag-and-drop, Paste, Preview + Haar ROI Overlay)
   const dropzone = document.getElementById("dropzone");
@@ -565,6 +579,12 @@
     if (bytes < 1024) return `${bytes} B`;
     if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
     return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
+  }
+
+  function revokeGalleryUrls() {
+    while (state.galleryObjectUrls.length) {
+      URL.revokeObjectURL(state.galleryObjectUrls.pop());
+    }
   }
 
   function revokeUploadUrl() {
@@ -600,6 +620,7 @@
     uploadPreview.onerror = () => {
       uploadError.textContent = "Could not decode image preview in browser.";
       uploadError.classList.remove("hidden");
+      btnAnalyzeImage.disabled = true;
     };
     uploadPreview.src = state.uploadObjectUrl;
 
@@ -647,7 +668,8 @@
   }
 
   async function analyzeUploadedImage() {
-    if (!state.uploadedFile) return;
+    const requestFile = state.uploadedFile;
+    if (!requestFile) return;
     uploadError.classList.add("hidden");
     uploadNoFaceNote.classList.add("hidden");
     btnAnalyzeImage.disabled = true;
@@ -656,7 +678,7 @@
 
     try {
       const form = new FormData();
-      form.append("image", state.uploadedFile);
+      form.append("image", requestFile);
       form.append("source", "upload");
       form.append("require_face", "false");
       const saveToggle = document.getElementById("pref-save-uploads");
@@ -667,6 +689,7 @@
       const headers = apiToken ? { Authorization: `Bearer ${apiToken}` } : {};
       const res = await fetch("/api/predict", { method: "POST", headers, body: form });
       const data = await res.json();
+      if (state.uploadedFile !== requestFile) return;
       if (!res.ok) {
         uploadError.textContent = data.error || "Image analysis failed.";
         uploadError.classList.remove("hidden");
@@ -1160,6 +1183,7 @@
     const gallery = document.getElementById("uploads-gallery");
     const countBadge = document.getElementById("db-upload-count");
     if (!gallery || !countBadge) return;
+    revokeGalleryUrls();
     const tok = getApiToken();
     if (!tok) {
       countBadge.textContent = "Auth Required";
@@ -1204,7 +1228,11 @@
           fetch(item.image_url, { headers: authHeaders() })
             .then((r) => (r.ok ? r.blob() : null))
             .then((blob) => {
-              if (blob) img.src = URL.createObjectURL(blob);
+              if (blob) {
+                const url = URL.createObjectURL(blob);
+                state.galleryObjectUrls.push(url);
+                img.src = url;
+              }
             })
             .catch(() => {});
         }
